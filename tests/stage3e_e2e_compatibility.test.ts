@@ -747,18 +747,16 @@ async function runStage3ETests() {
   console.log('\n--- SECTION 6: Pengujian Revisi Sticker Library Scrapbook ---');
 
   const defaultScrapbook = getDefaultScrapbookAssets();
-  assert(defaultScrapbook.length === 25, '6.1 Exactly 25 cute scrapbook stickers available');
-  assert(STICKER_DEFINITIONS.length === 25, '6.2 STICKER_DEFINITIONS has 25 items');
+  assert(defaultScrapbook.length === 36, '6.1 Exactly 36 photobooth stickers available');
+  assert(STICKER_DEFINITIONS.length === 36, '6.2 STICKER_DEFINITIONS has 36 items');
 
   // Verifikasi Kategori-Kategori yang diminta User
   const categories = new Set(defaultScrapbook.map(s => s.category));
-  assert(categories.has('Animals'), '6.3 Kategori "Animals" (cats, bear, bunny, shiba) present');
-  assert(categories.has('Ribbons'), '6.4 Kategori "Ribbons" (coquette bows, ribbons) present');
-  assert(categories.has('Love & Flowers'), '6.5 Kategori "Love & Flowers" (hearts, sakura, daisy, tulip) present');
-  assert(categories.has('Fruits'), '6.6 Kategori "Fruits" (strawberry, cherries, peach) present');
-  assert(categories.has('Birthday'), '6.7 Kategori "Birthday" (cupcake, celebration cake) present');
-  assert(categories.has('Stars & Magic'), '6.8 Kategori "Stars & Magic" (sparkle star, butterfly, twinkle) present');
-  assert(categories.has('Vintage & Deco'), '6.9 Kategori "Vintage & Deco" (retro camera, film, washi tape, stamp) present');
+  for (const category of ['Skena', 'Cute', 'Korea'] as const) {
+    assert(defaultScrapbook.filter(s => s.category === category).length === 12, `6.3 Kategori "${category}" berisi 12 stiker`);
+  }
+  assert(categories.size === 3, '6.4 Tidak ada kategori lain');
+  assert(new Set(defaultScrapbook.map(s => s.name)).size === 36, '6.5 Nama stiker unik (dipakai untuk mengenali versi server)');
 
   // Verifikasi Background Transparan & URL Data
   for (const sticker of defaultScrapbook) {
@@ -770,13 +768,13 @@ async function runStage3ETests() {
   // Verifikasi fetchCombinedAssets dengan includeDefaults: true
   storageMap.clear();
   const uiAssets = await fetchCombinedAssets('all', { includeDefaults: true, customApi: mockApi });
-  assert(uiAssets.length >= 25, '6.13 fetchCombinedAssets with includeDefaults: true returns all scrapbook stickers');
+  assert(uiAssets.length >= 36, '6.13 fetchCombinedAssets with includeDefaults: true returns all scrapbook stickers');
   assert(uiAssets.some(a => a.id === 'sticker-coquette-bow'), '6.14 Coquette pink bow sticker is present in UI assets collection');
-  assert(uiAssets.some(a => a.id === 'sticker-cat-white'), '6.15 Cute white cat sticker is present in UI assets collection');
-  assert(uiAssets.some(a => a.id === 'sticker-sweet-strawberry'), '6.16 Sweet strawberry sticker is present in UI assets collection');
+  assert(uiAssets.some(a => a.id === 'sticker-cat'), '6.15 Cute white cat sticker is present in UI assets collection');
+  assert(uiAssets.some(a => a.id === 'sticker-strawberry'), '6.16 Sweet strawberry sticker is present in UI assets collection');
 
   // Verifikasi Kompatibilitas Penambahan Stiker ke Canvas Frame Editor
-  const catSticker = defaultScrapbook.find(s => s.id === 'sticker-cat-white')!;
+  const catSticker = defaultScrapbook.find(s => s.id === 'sticker-cat')!;
   const canvasElementFromSticker = {
     id: `ast-${Date.now()}`,
     type: 'sticker',

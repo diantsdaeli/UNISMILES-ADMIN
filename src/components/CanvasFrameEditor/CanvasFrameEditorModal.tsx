@@ -18,8 +18,7 @@ import {
   Sparkles,
   ShieldCheck,
   CheckCircle2,
-  AlertTriangle,
-  Play
+  AlertTriangle
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { 
@@ -45,6 +44,8 @@ import {
   createTemplate,
   updateTemplate,
   buildTemplateFromPayload,
+  createTemplateAndResolveId,
+  isTemplateLiveMode,
   ENABLE_BACKEND_MUTATIONS,
   SimulationResult
 } from '../../lib/templates';
@@ -52,8 +53,10 @@ import { useTemplate } from '../../TemplateContext';
 import { ReusableAsset, fetchCombinedAssets, uploadReusableAsset, resolveAssetUrl } from '../../lib/assets';
 import { CanvasPreview } from './CanvasPreview';
 import { GradientStopEditor } from './GradientStopEditor';
+import { STICKER_CATEGORIES, getStickerGroup } from '../../lib/scrapbookStickers';
 import { StickerThumbnail } from '../StickerThumbnail';
 import { RemoveBgModal } from '../RemoveBgModal';
+import { uploadFrameImages } from '../../lib/frameImages';
 import { cn } from '../../lib/utils';
 import { resolvePublicUrl } from '../../lib/urls';
 
@@ -89,6 +92,7 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
 
   // Template Context & Submission Guard (Tahap 3C)
   const { addTemplate, editTemplate } = useTemplate();
+  const liveMode = isTemplateLiveMode();
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   // Safeguard Simulation State (Tahap 3B)
@@ -97,6 +101,7 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
   const [copiedSimulationJson, setCopiedSimulationJson] = useState<boolean>(false);
 
   // Reusable Assets from Backend
+  const [stickerGroup, setStickerGroup] = useState<string>('Semua');
   const [backendAssets, setBackendAssets] = useState<ReusableAsset[]>([]);
   const [loadingAssets, setLoadingAssets] = useState<boolean>(false);
   const [newAssetName, setNewAssetName] = useState<string>('');
@@ -293,7 +298,6 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
       fontWeight: 'bold',
     };
     setTextElements(prev => [...prev, newElem]);
-    toast.success('Elemen teks ditambahkan.');
   };
 
   const handleUpdateText = (id: string, patch: Partial<TextElement>) => {
@@ -316,7 +320,14 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
   };
 
   // Asset Elements Handlers
-  const handleAddAssetToCanvas = (asset: ReusableAsset) => {
+  const handleAddAssetToCanvas = async (asset: ReusableAsset) => {
+    // Tinggi dihitung dari bentuk asli gambar, supaya stiker tidak gepeng di kanvas tinggi
+    const image = new Image();
+    image.src = resolveAssetUrl(asset.url);
+    await image.decode().catch(() => undefined);
+    const ratio = image.naturalWidth ? image.naturalHeight / image.naturalWidth : 1;
+    const width = 24;
+    const height = Math.round(((width * activePreset.width * ratio) / activePreset.height) * 10) / 10;
     const newId = `ast-${Date.now().toString(36)}`;
     const newAssetElement: AssetElement = {
       id: newId,
@@ -328,14 +339,13 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
       content: asset.url,
       x: 35,
       y: 40,
-      width: 20,
-      height: 20,
+      width,
+      height,
       opacity: 1,
       rotation: 0,
     };
     setAssetElements(prev => [...prev, newAssetElement]);
     setSelectedAssetId(newId);
-    toast.success(`Stiker "${asset.name}" ditambahkan ke kanvas.`);
   };
 
   const handleSetAssetAsBackground = (asset: ReusableAsset) => {
@@ -406,6 +416,22 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
     };
 
     try {
+      if (liveMode) {
+        if (!name.trim()) throw new Error('Isi nama frame terlebih dahulu.');
+        if (editingTemplate) {
+          const payload = await uploadFrameImages(buildUpdateTemplatePayload(editingTemplate, editorState));
+          await updateTemplate(editingTemplate.backendId, payload, { simulate: false });
+          toast.success(`"${payload.name}" disimpan.`);
+        } else {
+          const payload = await uploadFrameImages(buildCreateTemplatePayload(editorState, { publish: explicitPublish }));
+          const { draftFailed } = await createTemplateAndResolveId(payload);
+          if (draftFailed) toast.warning(`"${payload.name}" disimpan, tetapi masih aktif. Nonaktifkan secara manual.`);
+          else toast.success(`"${payload.name}" ${explicitPublish ? 'disimpan dan tampil di kiosk' : 'disimpan sebagai draft'}.`);
+        }
+        onSaved?.();
+        return;
+      }
+
       if (editingTemplate) {
         // Alur Edit: PUT /api/v1/admin/templates/:id (Mempertahankan ID dan status live)
         const payload = buildUpdateTemplatePayload(editingTemplate, editorState);
@@ -475,21 +501,21 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
   const selectedSticker = assetElements.find(a => a.id === selectedAssetId);
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#0B0F19]/95 backdrop-blur-md flex flex-col overflow-hidden animate-in fade-in duration-300">
+    <div className="fixed inset-0 !m-0 z-50 bg-well backdrop-blur-md flex flex-col overflow-hidden animate-in fade-in duration-300">
       {/* Top Bar Header (h-12 persis Nadin Gambar 3) */}
-      <header className="h-12 border-b border-white/10 px-4 flex items-center justify-between flex-shrink-0 bg-[#0D1322]">
+      <header className="h-12 border-b border-line px-4 flex items-center justify-between flex-shrink-0 bg-well">
         {/* Left: Back + Title + Dimensions */}
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 hover:bg-white/10 rounded-lg text-muted hover:text-foreground transition-colors cursor-pointer"
+            className="p-1.5 hover:bg-baby/50 rounded-lg text-muted hover:text-foreground transition-colors cursor-pointer"
             title="Kembali ke Gallery Templates"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div>
-            <p className="text-[10px] font-black uppercase tracking-widest text-primary">FRAME EDITOR</p>
+            <p className="text-xs font-semibold text-primary">FRAME EDITOR</p>
             <p className="text-xs font-bold text-foreground">
               {activePreset.name} ({activePreset.width}x{activePreset.height})
             </p>
@@ -497,20 +523,20 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
         </div>
 
         {/* Center: Zoom Controls */}
-        <div className="flex items-center gap-2 bg-black/40 px-2 py-1 rounded-lg border border-white/5">
+        <div className="flex items-center gap-2 bg-well px-2 py-1 rounded-lg border border-line">
           <button
             type="button"
             onClick={() => setZoom(z => Math.max(15, z - 5))}
-            className="p-1 text-muted hover:text-foreground transition-colors rounded hover:bg-white/5 cursor-pointer"
+            className="p-1 text-muted hover:text-foreground transition-colors rounded hover:bg-baby/50 cursor-pointer"
             title="Zoom Out"
           >
             <ZoomOut className="w-4 h-4" />
           </button>
-          <span className="text-[11px] font-mono text-muted w-10 text-center select-none">{zoom}%</span>
+          <span className="text-xs font-mono text-muted w-10 text-center select-none">{zoom}%</span>
           <button
             type="button"
             onClick={() => setZoom(z => Math.min(100, z + 5))}
-            className="p-1 text-muted hover:text-foreground transition-colors rounded hover:bg-white/5 cursor-pointer"
+            className="p-1 text-muted hover:text-foreground transition-colors rounded hover:bg-baby/50 cursor-pointer"
             title="Zoom In"
           >
             <ZoomIn className="w-4 h-4" />
@@ -523,59 +549,51 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
           <button
             type="button"
             onClick={() => setShowJsonModal(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-white/10 border border-white/10 text-foreground text-[10px] font-black uppercase tracking-wider rounded-lg transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-well hover:bg-baby/50 border border-line text-foreground text-xs font-semibold rounded-lg transition-all cursor-pointer"
             title="Inspeksi Canonical JSON"
           >
-            <Code className="w-3.5 h-3.5 text-emerald-400" />
+            <Code className="w-3.5 h-3.5 text-emerald-700" />
             <span className="hidden sm:inline">JSON</span>
           </button>
 
           <button
             type="button"
             onClick={onClose}
-            className="px-3 py-1.5 rounded-lg border border-white/10 text-muted hover:text-foreground text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"
+            className="px-3 py-1.5 rounded-lg border border-line text-muted hover:text-foreground text-xs font-bold transition-colors cursor-pointer"
           >
-            Cancel
+            Batal
           </button>
 
-          {/* Safeguard Indicators & Simulation Actions (Tahap 3B) */}
           {!editingTemplate && (
             <button
               type="button"
               disabled={isSubmitting}
-              onClick={() => handleRunSimulation(true)}
-              className="px-2.5 py-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
-              title="Simulasi Simpan Draf (is_active=false)"
+              onClick={() => handleRunSimulation(false)}
+              className="px-3 py-1.5 rounded-lg border border-line hover:bg-baby/50 text-foreground text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <Play className="w-3 h-3 text-amber-400" />
-              <span className="hidden sm:inline">Simulasi</span> Draft
+              {liveMode ? 'Simpan Draft' : 'Simulasi Draft'}
             </button>
           )}
-
-          <div className="relative group">
-            <button
-              type="button"
-              disabled={isSubmitting}
-              onClick={() => handleRunSimulation(false)}
-              className="px-3.5 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-[10px] font-black uppercase tracking-wider cursor-pointer flex items-center gap-1.5 shadow-lg shadow-emerald-500/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {isSubmitting ? <Loader2 className="w-3.5 h-3.5 text-white animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5 text-white" />}
-              {isSubmitting ? 'Memproses...' : (editingTemplate ? 'Simulasi Update' : 'Simulasi Save')}
-            </button>
-            <div className="absolute right-0 top-full mt-2 w-64 p-3 bg-[#1E293B] border border-emerald-500/30 rounded-xl shadow-2xl text-[9px] text-emerald-200 hidden group-hover:block z-50 pointer-events-none">
-              <p className="font-bold text-emerald-400 mb-1">🛡️ Safeguard Tahap 3B/3C Aktif</p>
-              Menguji validasi payload dan alur {editingTemplate ? 'PUT' : 'POST'} secara aman tanpa risiko ke backend produksi.
-            </div>
-          </div>
+          <button
+            type="button"
+            disabled={isSubmitting}
+            onClick={() => handleRunSimulation(true)}
+            className="px-4 py-1.5 bg-primary hover:brightness-110 text-primary-foreground rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            {isSubmitting
+              ? 'Menyimpan...'
+              : `${liveMode ? 'Simpan' : 'Simulasi'}${editingTemplate ? ' Perubahan' : ' & Aktifkan'}`}
+          </button>
         </div>
       </header>
 
       {/* Main Workspace (Sidebar + Canvas) */}
       <div className="flex-1 flex overflow-hidden min-h-0">
         {/* Left Sidebar (w-72 persis Nadin Gambar 3) */}
-        <aside className="w-72 border-r border-white/10 flex flex-col bg-[#0D1322] flex-shrink-0 z-10">
+        <aside className="w-72 border-r border-line flex flex-col bg-well flex-shrink-0 z-10">
           {/* Sub-tabs: BG, TEXT, ASSET */}
-          <div className="flex border-b border-white/10 flex-shrink-0 bg-[#0D1322]">
+          <div className="flex border-b border-line flex-shrink-0 bg-well">
             {(
               [
                 { id: 'bg', label: 'BG', icon: Palette },
@@ -590,10 +608,10 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
                   className={cn(
-                    'flex-1 py-2.5 text-[9px] font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 border-b-2 cursor-pointer',
+                    'flex-1 py-2.5 text-xs font-semibold transition-all flex items-center justify-center gap-1.5 border-b-2 cursor-pointer',
                     isActive
-                      ? 'border-primary text-primary bg-primary/5'
-                      : 'border-transparent text-muted hover:text-foreground hover:bg-white/5'
+                      ? 'border-primary text-primary bg-sky/5'
+                      : 'border-transparent text-muted hover:text-foreground hover:bg-baby/50'
                   )}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -610,10 +628,10 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
               <div className="space-y-4 animate-in fade-in duration-200">
                 {/* Background Type Switcher */}
                 <div className="space-y-1.5">
-                  <p className="text-[9px] font-black uppercase tracking-widest text-muted">
+                  <p className="text-xs font-semibold text-muted">
                     Background Type
                   </p>
-                  <div className="flex gap-1 bg-black/30 p-0.5 rounded-lg border border-white/10">
+                  <div className="flex gap-1 bg-well p-0.5 rounded-lg border border-line">
                     {(
                       [
                         { id: 'color', label: 'Solid' },
@@ -626,10 +644,10 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                         type="button"
                         onClick={() => setFrameType(t.id)}
                         className={cn(
-                          'flex-1 py-1.5 text-[8px] font-black uppercase tracking-wider rounded-md transition-all cursor-pointer',
+                          'flex-1 py-1.5 text-xs font-semibold rounded-md transition-all cursor-pointer',
                           frameType === t.id
-                            ? 'bg-primary text-[#10172A] font-bold shadow'
-                            : 'bg-white/5 text-muted hover:bg-white/10 hover:text-foreground'
+                            ? 'bg-primary text-primary-foreground font-bold shadow'
+                            : 'bg-well text-muted hover:bg-baby/50 hover:text-foreground'
                         )}
                       >
                         {t.label}
@@ -641,10 +659,10 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                 {/* Solid Color Setting */}
                 {frameType === 'color' && (
                   <div className="space-y-1.5">
-                    <p className="text-[9px] font-black uppercase tracking-widest text-muted">Color</p>
-                    <label className="flex items-center gap-2 cursor-pointer bg-black/30 border border-white/10 rounded-lg px-2.5 py-2 hover:border-primary/30 transition-colors">
+                    <p className="text-xs font-semibold text-muted">Color</p>
+                    <label className="flex items-center gap-2 cursor-pointer bg-well border border-line rounded-lg px-2.5 py-2 hover:border-primary/30 transition-colors">
                       <span
-                        className="w-5 h-5 rounded border border-white/20 flex-shrink-0"
+                        className="w-5 h-5 rounded border border-line flex-shrink-0"
                         style={{ background: bgColor }}
                       />
                       <input
@@ -653,7 +671,7 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                         onChange={e => setBgColor(e.target.value)}
                         className="sr-only"
                       />
-                      <span className="font-mono text-[9px] text-foreground font-bold">
+                      <span className="font-mono text-xs text-foreground font-bold">
                         {bgColor.toUpperCase()}
                       </span>
                     </label>
@@ -664,7 +682,7 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                 {frameType === 'gradient' && (
                   <div className="space-y-3">
                     <div className="space-y-1.5">
-                      <p className="text-[9px] font-black uppercase tracking-widest text-muted">
+                      <p className="text-xs font-semibold text-muted">
                         Gradient Presets
                       </p>
                       <div className="grid grid-cols-2 gap-1.5">
@@ -677,7 +695,7 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                               setGradientAngle(preset.angle);
                               setGradientStops(preset.stops);
                             }}
-                            className="p-1.5 rounded-lg border border-white/10 bg-black/30 hover:border-primary/50 text-left transition-all cursor-pointer"
+                            className="p-1.5 rounded-lg border border-line bg-well hover:border-primary/50 text-left transition-all cursor-pointer"
                           >
                             <div
                               className="h-4 rounded mb-1"
@@ -685,27 +703,27 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                                 background: `linear-gradient(${preset.angle}deg, ${preset.stops[0].color}, ${preset.stops[preset.stops.length - 1].color})`,
                               }}
                             />
-                            <p className="text-[8px] font-bold text-foreground truncate">{preset.name}</p>
+                            <p className="text-xs font-bold text-foreground truncate">{preset.name}</p>
                           </button>
                         ))}
                       </div>
                     </div>
 
                     <div className="space-y-1.5">
-                      <div className="flex justify-between items-center text-[8px] font-black uppercase tracking-wider text-muted">
+                      <div className="flex justify-between items-center text-xs font-semibold text-muted">
                         <span>Sudut ({gradientAngle}°)</span>
                         <div className="flex gap-1">
                           <button
                             type="button"
                             onClick={() => setGradientStyle('linear')}
-                            className={cn('px-1.5 py-0.5 rounded', gradientStyle === 'linear' ? 'bg-primary text-[#10172A]' : 'bg-white/10 text-muted')}
+                            className={cn('px-1.5 py-0.5 rounded', gradientStyle === 'linear' ? 'bg-primary text-primary-foreground' : 'bg-baby/60 text-muted')}
                           >
                             Linear
                           </button>
                           <button
                             type="button"
                             onClick={() => setGradientStyle('radial')}
-                            className={cn('px-1.5 py-0.5 rounded', gradientStyle === 'radial' ? 'bg-primary text-[#10172A]' : 'bg-white/10 text-muted')}
+                            className={cn('px-1.5 py-0.5 rounded', gradientStyle === 'radial' ? 'bg-primary text-primary-foreground' : 'bg-baby/60 text-muted')}
                           >
                             Radial
                           </button>
@@ -717,7 +735,7 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                         max="360"
                         value={gradientAngle}
                         onChange={e => setGradientAngle(Number(e.target.value))}
-                        className="w-full accent-primary h-1 bg-white/10 rounded cursor-pointer"
+                        className="w-full accent-primary h-1 bg-baby/60 rounded cursor-pointer"
                       />
                     </div>
 
@@ -728,8 +746,10 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                 {/* Gambar / PNG Setting */}
                 {frameType === 'png' && (
                   <div className="space-y-3">
-                    <div className="p-2.5 rounded-lg border border-primary/30 bg-primary/5 text-primary text-[9px] font-bold leading-relaxed">
-                      ✨ Gambar ini berada di <u>LAPISAN PALING BELAKANG</u> (di bawah kotak foto), sehingga foto dan border slot akan tampil rapi di depannya.
+                    <div className="p-2.5 rounded-lg border border-primary/30 bg-sky/5 text-primary text-xs font-bold leading-relaxed">
+                      {currentCanonicalConfig.frameOnTop
+                        ? 'Frame koleksi: gambarnya berada di depan foto, jadi foto mengikuti bentuk lubangnya.'
+                        : 'Gambar ini berada di lapisan paling belakang, foto tampil di depannya.'}
                     </div>
 
                     <input
@@ -742,20 +762,20 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                     <button
                       type="button"
                       onClick={() => bgFileInputRef.current?.click()}
-                      className="w-full py-3 bg-primary/15 border border-dashed border-primary/50 text-primary text-[9px] font-black uppercase tracking-wider rounded-xl hover:bg-primary/25 transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer"
+                      className="w-full py-3 bg-sky/15 border border-dashed border-primary/50 text-primary text-xs font-semibold rounded-xl hover:bg-sky/25 transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <Upload className="w-4 h-4" />
                       Upload Background Gambar (PNG / JPG)
                     </button>
 
                     {bgImageUrl && (
-                      <div className="rounded-lg overflow-hidden border border-white/10 bg-black/40 p-2">
+                      <div className="rounded-lg overflow-hidden border border-line bg-well p-2">
                         <img
                           src={resolvePublicUrl(bgImageUrl)}
                           alt="Background Preview"
                           className="w-full object-contain max-h-36 rounded"
                         />
-                        <p className="text-center text-[8px] font-bold text-emerald-400 mt-2 truncate">
+                        <p className="text-center text-xs font-bold text-emerald-700 mt-2 truncate">
                           {bgImageFile ? bgImageFile.name : 'Background Aktif'}
                         </p>
                       </div>
@@ -764,13 +784,13 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                 )}
 
                 {/* Border Slot Accent Color */}
-                <div className="space-y-1.5 pt-2 border-t border-white/10">
-                  <p className="text-[9px] font-black uppercase tracking-widest text-muted">
+                <div className="space-y-1.5 pt-2 border-t border-line">
+                  <p className="text-xs font-semibold text-muted">
                     Warna Border Slot Foto
                   </p>
-                  <label className="flex items-center gap-2 cursor-pointer bg-black/30 border border-white/10 rounded-lg px-2.5 py-2 hover:border-primary/30 transition-colors">
+                  <label className="flex items-center gap-2 cursor-pointer bg-well border border-line rounded-lg px-2.5 py-2 hover:border-primary/30 transition-colors">
                     <span
-                      className="w-5 h-5 rounded border border-white/20 flex-shrink-0"
+                      className="w-5 h-5 rounded border border-line flex-shrink-0"
                       style={{ background: accentColor }}
                     />
                     <input
@@ -779,7 +799,7 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                       onChange={e => setAccentColor(e.target.value)}
                       className="sr-only"
                     />
-                    <span className="font-mono text-[9px] text-foreground font-bold">
+                    <span className="font-mono text-xs text-foreground font-bold">
                       {accentColor.toUpperCase()}
                     </span>
                   </label>
@@ -793,14 +813,14 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                 <button
                   type="button"
                   onClick={handleAddText}
-                  className="w-full py-2 bg-primary/15 border border-dashed border-primary/40 text-primary text-[9px] font-black uppercase tracking-wider rounded-xl hover:bg-primary/25 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="w-full py-2 bg-sky/15 border border-dashed border-primary/40 text-primary text-xs font-semibold rounded-xl hover:bg-sky/25 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Tambah Teks Baru
                 </button>
 
                 {textElements.length === 0 ? (
-                  <p className="text-[10px] text-muted text-center py-6">
+                  <p className="text-xs text-muted text-center py-6">
                     Belum ada elemen teks pada kanvas.
                   </p>
                 ) : (
@@ -808,16 +828,16 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                     {textElements.map((elem, idx) => (
                       <div
                         key={elem.id}
-                        className="p-2.5 bg-black/40 border border-white/10 rounded-xl space-y-2 relative"
+                        className="p-2.5 bg-well border border-line rounded-xl space-y-2 relative"
                       >
                         <div className="flex justify-between items-center">
-                          <span className="text-[9px] font-black uppercase tracking-wider text-muted">
+                          <span className="text-xs font-semibold text-muted">
                             Teks #{idx + 1}
                           </span>
                           <button
                             type="button"
                             onClick={() => handleRemoveText(elem.id)}
-                            className="p-1 text-muted hover:text-red-400 transition-colors cursor-pointer"
+                            className="p-1 text-muted hover:text-red-700 transition-colors cursor-pointer"
                             title="Hapus Teks"
                           >
                             <Trash2 className="w-3 h-3" />
@@ -830,16 +850,16 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                           value={elem.text}
                           onChange={e => handleUpdateText(elem.id, { text: e.target.value })}
                           placeholder="Masukkan teks..."
-                          className="w-full bg-black/50 border border-white/10 rounded px-2 py-1.5 text-[10px] font-bold text-foreground outline-none focus:border-primary/50"
+                          className="w-full bg-navy/65 border border-line rounded px-2 py-1.5 text-xs font-bold text-foreground outline-none focus:border-primary/50"
                         />
 
                         {/* Font Family Dropdown */}
                         <div>
-                          <p className="text-[8px] text-muted uppercase font-black mb-0.5">Font</p>
+                          <p className="text-xs text-muted font-semibold mb-0.5">Font</p>
                           <select
                             value={elem.fontFamily}
                             onChange={e => handleUpdateText(elem.id, { fontFamily: e.target.value })}
-                            className="w-full bg-black/40 border border-white/10 rounded px-1.5 py-1 text-[9px] text-foreground font-bold outline-none"
+                            className="w-full bg-well border border-line rounded px-1.5 py-1 text-xs text-foreground font-bold outline-none"
                           >
                             {GOOGLE_FONTS.map(f => (
                               <option key={f.name} value={f.family} style={{ fontFamily: f.family }}>
@@ -852,7 +872,7 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                         {/* Size & Color */}
                         <div className="grid grid-cols-2 gap-2">
                           <div>
-                            <p className="text-[8px] text-muted uppercase font-black">
+                            <p className="text-xs text-muted font-semibold">
                               Size ({elem.fontSize}px)
                             </p>
                             <input
@@ -865,10 +885,10 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                             />
                           </div>
                           <div>
-                            <p className="text-[8px] text-muted uppercase font-black">Color</p>
-                            <label className="flex items-center gap-1 cursor-pointer bg-black/40 border border-white/10 rounded px-1.5 py-0.5">
+                            <p className="text-xs text-muted font-semibold">Color</p>
+                            <label className="flex items-center gap-1 cursor-pointer bg-well border border-line rounded px-1.5 py-0.5">
                               <span
-                                className="w-3.5 h-3.5 rounded border border-white/20"
+                                className="w-3.5 h-3.5 rounded border border-line"
                                 style={{ background: elem.color }}
                               />
                               <input
@@ -877,7 +897,7 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                                 onChange={e => handleUpdateText(elem.id, { color: e.target.value })}
                                 className="sr-only"
                               />
-                              <span className="font-mono text-[8px] text-foreground truncate">
+                              <span className="font-mono text-xs text-foreground truncate">
                                 {elem.color}
                               </span>
                             </label>
@@ -886,7 +906,7 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
 
                         {/* Y Position */}
                         <div>
-                          <p className="text-[8px] text-muted uppercase font-black">
+                          <p className="text-xs text-muted font-semibold">
                             Posisi Y ({elem.y}%)
                           </p>
                           <input
@@ -909,22 +929,22 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
             {activeTab === 'asset' && (
               <div className="space-y-4 animate-in fade-in duration-200">
                 <div className="space-y-1">
-                  <p className="text-[10px] font-black uppercase tracking-widest text-primary">
+                  <p className="text-xs font-semibold text-primary">
                     ASSET &amp; STIKER
                   </p>
-                  <p className="text-[8.5px] text-muted leading-relaxed">
+                  <p className="text-xs text-muted leading-relaxed">
                     Upload PNG atau JPG. Anda bisa menjadikannya Background Frame (di belakang foto) atau Stiker/Logo (di depan foto).
                   </p>
                 </div>
 
                 {/* Form Upload Asset */}
-                <div className="space-y-2 bg-black/30 p-2.5 rounded-xl border border-white/5">
+                <div className="space-y-2 bg-well p-2.5 rounded-xl border border-line">
                   <input
                     type="text"
                     value={newAssetName}
                     onChange={e => setNewAssetName(e.target.value)}
                     placeholder="Nama asset baru"
-                    className="w-full bg-black/50 border border-white/10 rounded px-2 py-1.5 text-[9px] font-bold text-foreground outline-none focus:border-primary/50"
+                    className="w-full bg-navy/65 border border-line rounded px-2 py-1.5 text-xs font-bold text-foreground outline-none focus:border-primary/50"
                   />
 
                   <input
@@ -939,7 +959,7 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                     type="button"
                     disabled={assetUploading}
                     onClick={() => assetFileInputRef.current?.click()}
-                    className="w-full py-2 bg-primary/20 border border-primary/40 text-primary text-[9px] font-black uppercase tracking-wider rounded-lg hover:bg-primary/30 transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    className="w-full py-2 bg-sky/20 border border-primary/40 text-primary text-xs font-semibold rounded-lg hover:bg-sky/30 transition-all flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     {assetUploading ? (
                       <Loader2 className="w-3 h-3 animate-spin" />
@@ -954,59 +974,48 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                 {selectedSticker && (
                   <div className="p-2.5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl space-y-2">
                     <div className="flex justify-between items-center">
-                      <span className="text-[9px] font-black text-emerald-400 truncate">
+                      <span className="text-xs font-semibold text-emerald-700 truncate">
                         {selectedSticker.name}
                       </span>
                       <button
                         type="button"
                         onClick={() => handleRemoveAsset(selectedSticker.id)}
-                        className="text-red-400 hover:text-red-300 p-0.5"
+                        className="text-red-700 hover:text-red-700 p-0.5"
                         title="Hapus Stiker"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2 text-[8px] text-muted">
-                      <div>
-                        <span>Lebar ({selectedSticker.width}%)</span>
-                        <input
-                          type="range"
-                          min="5"
-                          max="80"
-                          value={selectedSticker.width}
-                          onChange={e =>
-                            handleUpdateAsset(selectedSticker.id, { width: Number(e.target.value) })
-                          }
-                          className="w-full h-1 accent-emerald-400"
-                        />
-                      </div>
-                      <div>
-                        <span>Tinggi ({selectedSticker.height}%)</span>
-                        <input
-                          type="range"
-                          min="5"
-                          max="80"
-                          value={selectedSticker.height}
-                          onChange={e =>
-                            handleUpdateAsset(selectedSticker.id, { height: Number(e.target.value) })
-                          }
-                          className="w-full h-1 accent-emerald-400"
-                        />
-                      </div>
-                    </div>
+                    <label className="block text-xs text-muted">
+                      Ukuran ({Math.round(selectedSticker.width)}%)
+                      <input
+                        type="range"
+                        min="5"
+                        max="80"
+                        value={selectedSticker.width}
+                        onChange={e => {
+                          const width = Number(e.target.value);
+                          handleUpdateAsset(selectedSticker.id, {
+                            width,
+                            height: (selectedSticker.height / selectedSticker.width) * width,
+                          });
+                        }}
+                        className="w-full h-1 accent-emerald-400"
+                      />
+                    </label>
 
-                    <div className="flex items-center justify-between text-[8px] text-muted pt-1">
+                    <div className="flex items-center justify-between text-xs text-muted pt-1">
                       <span>Anchor:</span>
                       <div className="flex gap-1">
                         <button
                           type="button"
                           onClick={() => handleUpdateAsset(selectedSticker.id, { anchor: 'top-left' })}
                           className={cn(
-                            'px-1.5 py-0.5 rounded text-[7px] font-bold',
+                            'px-1.5 py-0.5 rounded text-[10px] font-bold',
                             selectedSticker.anchor === 'top-left'
                               ? 'bg-emerald-500 text-white'
-                              : 'bg-white/10 text-muted'
+                              : 'bg-baby/60 text-muted'
                           )}
                         >
                           Top-Left
@@ -1015,10 +1024,10 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                           type="button"
                           onClick={() => handleUpdateAsset(selectedSticker.id, { anchor: 'center' })}
                           className={cn(
-                            'px-1.5 py-0.5 rounded text-[7px] font-bold',
+                            'px-1.5 py-0.5 rounded text-[10px] font-bold',
                             selectedSticker.anchor === 'center'
                               ? 'bg-emerald-500 text-white'
-                              : 'bg-white/10 text-muted'
+                              : 'bg-baby/60 text-muted'
                           )}
                         >
                           Center
@@ -1029,20 +1038,36 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                 )}
 
                 {/* Section DAFTAR ASSET TERSIMPAN (Persis Nadin Gambar 3) */}
-                <div className="space-y-2 pt-1 border-t border-white/10">
-                  <p className="text-[9px] font-black uppercase tracking-widest text-muted">
-                    DAFTAR ASSET TERSIMPAN ({backendAssets.length})
+                <div className="space-y-2 pt-1 border-t border-line">
+                  <p className="text-xs font-semibold text-muted">
+                    PILIH STIKER
                   </p>
+                  <div className="flex flex-wrap gap-1">
+                    {['Semua', ...STICKER_CATEGORIES, 'Unggahan'].map(group => (
+                      <button
+                        key={group}
+                        type="button"
+                        aria-pressed={stickerGroup === group}
+                        onClick={() => setStickerGroup(group)}
+                        className={cn(
+                          'px-2 py-1 rounded-full text-xs font-semibold cursor-pointer',
+                          stickerGroup === group ? 'bg-sky/20 text-primary' : 'text-muted hover:bg-baby/50'
+                        )}
+                      >
+                        {group}
+                      </button>
+                    ))}
+                  </div>
 
                   {loadingAssets ? (
                     <div className="py-6 flex items-center justify-center text-muted">
                       <Loader2 className="w-5 h-5 animate-spin text-primary" />
                     </div>
                   ) : backendAssets.length === 0 ? (
-                    <p className="text-[9px] text-muted text-center py-4">Belum ada aset tersimpan.</p>
+                    <p className="text-xs text-muted text-center py-4">Belum ada aset tersimpan.</p>
                   ) : (
                     <div className="grid grid-cols-4 gap-2 max-h-80 overflow-y-auto custom-scrollbar p-1">
-                      {backendAssets.map(asset => (
+                      {backendAssets.filter(a => stickerGroup === 'Semua' || getStickerGroup(a.name) === stickerGroup).map(asset => (
                         <StickerThumbnail
                           key={asset.id}
                           asset={asset}
@@ -1066,37 +1091,37 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
           </div>
 
           {/* Bottom Sidebar Panel: Frame Name + Shared Layout Price (Persis Nadin Gambar 3) */}
-          <div className="border-t border-white/10 p-3 space-y-2 flex-shrink-0 bg-[#0A0F1D]">
-            <p className="text-[9px] font-black uppercase tracking-widest text-muted">FRAME NAME</p>
+          <div className="border-t border-line p-3 space-y-2 flex-shrink-0 bg-well">
+            <p className="text-xs font-semibold text-muted">FRAME NAME</p>
             <input
               type="text"
               value={name}
               onChange={e => setName(e.target.value)}
               placeholder="e.g. Classic Dark"
-              className="w-full bg-black/30 border border-white/10 rounded-lg px-2.5 py-2 text-[10px] font-bold text-foreground outline-none focus:border-primary/50 transition-all"
+              className="w-full bg-well border border-line rounded-lg px-2.5 py-2 text-xs font-bold text-foreground outline-none focus:border-primary/50 transition-all"
             />
 
-            <p className="text-[9px] font-black uppercase tracking-widest text-muted pt-1">
+            <p className="text-xs font-semibold text-muted pt-1">
               HARGA DIGITAL (RP)
             </p>
-            <div className="w-full bg-black/30 border border-white/10 rounded-lg px-2.5 py-2 text-[10px] font-bold text-primary">
+            <div className="w-full bg-well border border-line rounded-lg px-2.5 py-2 text-xs font-bold text-primary">
               {digitalPrice ? `Rp ${Number(digitalPrice).toLocaleString('id-ID')}` : 'Rp 1.500'}
               <div className="mt-1">
                 Digital &amp; Print: {digitalPrintPrice ? `Rp ${Number(digitalPrintPrice).toLocaleString('id-ID')}` : 'Rp 3.000'}
               </div>
             </div>
-            <p className="text-[8px] text-muted leading-relaxed">
+            <p className="text-xs text-muted leading-relaxed">
               Harga kedua paket berlaku untuk semua style pada layout ini.
             </p>
           </div>
         </aside>
 
         {/* Main Canvas Area (Center & Right - Persis Nadin Gambar 3) */}
-        <div className="flex-1 flex flex-col min-w-0 bg-[#0c1020] relative">
+        <div className="flex-1 flex flex-col min-w-0 bg-well relative">
           <div className="flex-1 overflow-auto flex items-center justify-center p-8">
             <div
               style={{ transform: `scale(${zoom / 100})`, transformOrigin: 'center center' }}
-              className="transition-transform duration-200 shadow-[0_0_60px_rgba(0,0,0,0.8)] rounded-xl overflow-hidden flex-shrink-0"
+              className="transition-transform duration-200 rounded-xl overflow-hidden flex-shrink-0"
             >
               <CanvasPreview
                 preset={activePreset}
@@ -1110,6 +1135,7 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                 assetElements={assetElements}
                 imageUrl={frameType === 'png' ? bgImageUrl : ''}
                 slots={customSlots}
+                frameOnTop={currentCanonicalConfig.frameOnTop}
                 onAssetChange={handleUpdateAsset}
                 onAssetSelect={id => setSelectedAssetId(id)}
                 selectedAssetElementId={selectedAssetId}
@@ -1119,8 +1145,8 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
           </div>
 
           {/* Bottom Hint Bar (Persis Nadin Gambar 3) */}
-          <div className="flex-shrink-0 h-8 flex items-center justify-center border-t border-white/5 bg-[#0D1322]">
-            <p className="text-[9px] font-bold text-muted tracking-wider select-none">
+          <div className="flex-shrink-0 h-8 flex items-center justify-center border-t border-line bg-well">
+            <p className="text-xs font-bold text-muted select-none">
               Click element to edit. Drag to move. Use sidebar for styling. Zoom to adjust view.
             </p>
           </div>
@@ -1129,10 +1155,10 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
 
       {/* Inspect Canonical JSON Modal */}
       {showJsonModal && (
-        <div className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#0B0F19] border border-white/10 rounded-2xl max-w-2xl w-full max-h-[80vh] flex flex-col overflow-hidden shadow-2xl">
-            <div className="p-4 border-b border-white/10 flex items-center justify-between">
-              <span className="text-xs font-black uppercase tracking-widest text-emerald-400">
+        <div className="fixed inset-0 z-[120] bg-navy/65 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-well border border-line rounded-2xl max-w-2xl w-full max-h-[80vh] flex flex-col overflow-hidden shadow-soft">
+            <div className="p-4 border-b border-line flex items-center justify-between">
+              <span className="text-xs font-semibold text-emerald-700">
                 Canonical layout_config JSON
               </span>
               <button
@@ -1143,14 +1169,14 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
                 <ArrowLeft className="w-4 h-4" />
               </button>
             </div>
-            <pre className="flex-1 p-4 overflow-auto text-[10px] font-mono text-emerald-300 bg-black/50 custom-scrollbar">
+            <pre className="flex-1 p-4 overflow-auto text-xs font-mono text-emerald-700 bg-navy/65 custom-scrollbar">
               {JSON.stringify(currentCanonicalConfig, null, 2)}
             </pre>
-            <div className="p-3 border-t border-white/10 flex justify-end gap-2 bg-black/30">
+            <div className="p-3 border-t border-line flex justify-end gap-2 bg-well">
               <button
                 type="button"
                 onClick={handleCopyJson}
-                className="flex items-center gap-1.5 px-4 py-2 bg-emerald-500 text-white rounded-xl text-[10px] font-black uppercase tracking-wider hover:bg-emerald-600 cursor-pointer"
+                className="flex items-center gap-1.5 px-4 py-2 bg-emerald-500 text-white rounded-xl text-xs font-semibold hover:bg-emerald-600 cursor-pointer"
               >
                 {copiedJson ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 {copiedJson ? 'Disalin!' : 'Salin JSON'}
@@ -1162,24 +1188,24 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
 
       {/* Tahap 3B: Preview Simulasi Penyimpanan Frame (Safeguard Aktif) */}
       {showSimulationModal && simulationResult && (
-        <div className="fixed inset-0 z-[130] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-[#0B0F19] border border-emerald-500/30 rounded-3xl max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl shadow-emerald-500/10">
+        <div className="fixed inset-0 z-[130] bg-navy/65 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="bg-well border border-emerald-500/30 rounded-3xl max-w-3xl w-full max-h-[85vh] flex flex-col overflow-hidden shadow-soft shadow-emerald-500/10">
             {/* Header Modal */}
-            <div className="p-5 border-b border-white/10 flex items-center justify-between bg-[#0D1322]">
+            <div className="p-5 border-b border-line flex items-center justify-between bg-well">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-emerald-500/20 border border-emerald-500/30 rounded-xl">
-                  <ShieldCheck className="w-5 h-5 text-emerald-400" />
+                  <ShieldCheck className="w-5 h-5 text-emerald-700" />
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-black uppercase tracking-widest text-emerald-400">
+                    <span className="text-xs font-semibold text-emerald-700">
                       SIMULASI PENYIMPANAN FRAME
                     </span>
-                    <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                    <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-700 border border-emerald-500/30">
                       Safeguard Aktif
                     </span>
                   </div>
-                  <p className="text-[10px] text-muted mt-0.5">
+                  <p className="text-xs text-muted mt-0.5">
                     Uji validasi payload dan simulasi alur penyimpanan tanpa memutasi data backend produksi.
                   </p>
                 </div>
@@ -1187,7 +1213,7 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
               <button
                 type="button"
                 onClick={() => setShowSimulationModal(false)}
-                className="text-muted hover:text-foreground p-1.5 rounded-lg hover:bg-white/5 cursor-pointer"
+                className="text-muted hover:text-foreground p-1.5 rounded-lg hover:bg-baby/50 cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
@@ -1197,37 +1223,37 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
             <div className="flex-1 overflow-y-auto p-5 space-y-4 custom-scrollbar">
               {/* Alert Callout: Status Data Belum Tersimpan ke Server */}
               <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-2xl flex items-start gap-3">
-                <AlertTriangle className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
-                <div className="text-[10px] leading-relaxed">
-                  <p className="font-black text-amber-300 text-[11px] mb-1">
+                <AlertTriangle className="w-5 h-5 text-amber-800 flex-shrink-0 mt-0.5" />
+                <div className="text-xs leading-relaxed">
+                  <p className="font-semibold text-amber-800 text-xs mb-1">
                     STATUS: DATA BELUM TERSIMPAN KE SERVER (SAFEGUARD AKTIF)
                   </p>
-                  <p className="text-amber-200/90">
-                    Ini adalah <strong>mode simulasi &amp; validasi Tahap 3B</strong>. Permintaan HTTP <strong className="text-white font-mono">{simulationResult.method} {simulationResult.endpoint}</strong> berhasil diverifikasi secara lokal dan <strong>DITAHAN</strong>. Tidak ada data yang ditulis atau diubah pada database backend produksi sampai persetujuan izin tertulis diberikan.
+                  <p className="text-amber-800">
+                    Ini adalah <strong>mode simulasi &amp; validasi Tahap 3B</strong>. Permintaan HTTP <strong className="text-foreground font-mono">{simulationResult.method} {simulationResult.endpoint}</strong> berhasil diverifikasi secara lokal dan <strong>DITAHAN</strong>. Tidak ada data yang ditulis atau diubah pada database backend produksi sampai persetujuan izin tertulis diberikan.
                   </p>
                 </div>
               </div>
 
               {/* Status Validasi & Alur */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-3 bg-black/40 border border-white/5 rounded-2xl">
-                  <p className="text-[8px] font-black uppercase tracking-wider text-muted">HTTP Method</p>
-                  <p className="text-xs font-mono font-bold text-emerald-400 mt-1">{simulationResult.method}</p>
+                <div className="p-3 bg-well border border-line rounded-2xl">
+                  <p className="text-xs font-semibold text-muted">HTTP Method</p>
+                  <p className="text-xs font-mono font-bold text-emerald-700 mt-1">{simulationResult.method}</p>
                 </div>
-                <div className="p-3 bg-black/40 border border-white/5 rounded-2xl">
-                  <p className="text-[8px] font-black uppercase tracking-wider text-muted">Alur Operasi</p>
+                <div className="p-3 bg-well border border-line rounded-2xl">
+                  <p className="text-xs font-semibold text-muted">Alur Operasi</p>
                   <p className="text-xs font-bold text-foreground mt-1 truncate">
                     {simulationResult.method === 'POST' ? 'Create Frame Baru' : `Update Frame #${simulationResult.templateId}`}
                   </p>
                 </div>
-                <div className="p-3 bg-black/40 border border-white/5 rounded-2xl">
-                  <p className="text-[8px] font-black uppercase tracking-wider text-muted">Status Validasi</p>
-                  <p className="text-xs font-bold text-emerald-400 mt-1 flex items-center gap-1">
+                <div className="p-3 bg-well border border-line rounded-2xl">
+                  <p className="text-xs font-semibold text-muted">Status Validasi</p>
+                  <p className="text-xs font-bold text-emerald-700 mt-1 flex items-center gap-1">
                     <Check className="w-3.5 h-3.5" /> Lulus (0 Error)
                   </p>
                 </div>
-                <div className="p-3 bg-black/40 border border-white/5 rounded-2xl">
-                  <p className="text-[8px] font-black uppercase tracking-wider text-muted">Status Kiosk</p>
+                <div className="p-3 bg-well border border-line rounded-2xl">
+                  <p className="text-xs font-semibold text-muted">Status Kiosk</p>
                   <p className="text-xs font-bold text-foreground mt-1">
                     {simulationResult.payload.is_active ? '✅ Live (is_active: 1)' : '⏸️ Draft (is_active: 0)'}
                   </p>
@@ -1236,47 +1262,47 @@ export const CanvasFrameEditorModal: React.FC<CanvasFrameEditorModalProps> = ({
 
               {/* Warnings Jika Ada */}
               {simulationResult.validation.warnings.length > 0 && (
-                <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-2xl text-[10px] text-amber-200 space-y-1">
-                  <div className="flex items-center gap-1.5 font-bold text-amber-300">
+                <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-2xl text-xs text-amber-800 space-y-1">
+                  <div className="flex items-center gap-1.5 font-bold text-amber-800">
                     <AlertTriangle className="w-3.5 h-3.5" />
                     Pemberitahuan Validasi ({simulationResult.validation.warnings.length}):
                   </div>
                   {simulationResult.validation.warnings.map((w, idx) => (
-                    <p key={idx} className="pl-5 text-amber-200/80">• {w}</p>
+                    <p key={idx} className="pl-5 text-amber-800">• {w}</p>
                   ))}
                 </div>
               )}
 
               {/* Preview Payload JSON */}
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[9px] font-black uppercase tracking-wider text-muted">
+                <div className="flex items-center justify-between text-xs font-semibold text-muted">
                   <span>Payload yang Disiapkan ({JSON.stringify(simulationResult.payload).length} bytes)</span>
-                  <span className="text-emerald-400">Endpoint: {simulationResult.endpoint}</span>
+                  <span className="text-emerald-700">Endpoint: {simulationResult.endpoint}</span>
                 </div>
-                <pre className="p-4 bg-black/60 border border-white/10 rounded-2xl text-[10px] font-mono text-emerald-300 max-h-56 overflow-auto custom-scrollbar">
+                <pre className="p-4 bg-navy/65 border border-line rounded-2xl text-xs font-mono text-emerald-700 max-h-56 overflow-auto custom-scrollbar">
                   {JSON.stringify(simulationResult.payload, null, 2)}
                 </pre>
               </div>
             </div>
 
             {/* Footer Modal */}
-            <div className="p-4 border-t border-white/10 flex items-center justify-between bg-[#0D1322]">
-              <span className="text-[9px] text-muted">
+            <div className="p-4 border-t border-line flex items-center justify-between bg-well">
+              <span className="text-xs text-muted">
                 Timestamp: {new Date(simulationResult.timestamp).toLocaleTimeString('id-ID')}
               </span>
               <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={handleCopySimulationJson}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-white/5 hover:bg-white/10 border border-white/10 text-foreground rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all cursor-pointer"
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-well hover:bg-baby/50 border border-line text-foreground rounded-xl text-xs font-bold transition-all cursor-pointer"
                 >
-                  {copiedSimulationJson ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedSimulationJson ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5" />}
                   {copiedSimulationJson ? 'Tersalin' : 'Salin Payload JSON'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowSimulationModal(false)}
-                  className="px-4 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer"
+                  className="px-4 py-1.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer"
                 >
                   Tutup Simulasi
                 </button>

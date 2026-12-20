@@ -1,6 +1,5 @@
-import React, { useState } from 'react';
-import { Edit2, Copy, Trash2, Layers } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import React from 'react';
+import { Copy, Download, Pencil, Printer, Trash2 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { Template } from '../../TemplateContext';
 import { LayoutPreset } from '../../lib/layoutPresets';
@@ -9,84 +8,42 @@ import { CanvasPreview } from './CanvasPreview';
 export interface FrameCardProps {
   template: Template;
   preset: LayoutPreset;
+  busy?: boolean;
   onEdit: () => void;
   onDelete: () => void;
   onDuplicate: () => void;
   onToggle: () => void;
-  onOpenStoryboard?: () => void;
+  onEditPrice?: () => void;
 }
+
+// Frame tanpa harga sendiri memakai harga dasar kiosk
+const priceLabel = (price: number) => (price > 0 ? `Rp${price.toLocaleString('id-ID')}` : 'Harga kiosk');
 
 export const FrameCard: React.FC<FrameCardProps> = ({
   template,
   preset,
+  busy = false,
   onEdit,
   onDelete,
   onDuplicate,
   onToggle,
-  onOpenStoryboard,
+  onEditPrice,
 }) => {
-  const [hovered, setHovered] = useState(false);
-  const frameBadge =
-    template.frameType === 'png'
-      ? 'PNG'
-      : template.frameType === 'gradient'
-        ? 'Gradient'
-        : 'Solid';
-
-  const digitalPriceVal = template.digitalPrice ?? template.price;
-  const digitalPrintPriceVal = template.digitalPrintPrice ?? template.price;
-  const hasDigitalPrice = digitalPriceVal !== null && digitalPriceVal !== undefined && digitalPriceVal > 0;
-  const hasPrintPrice = digitalPrintPriceVal !== null && digitalPrintPriceVal !== undefined && digitalPrintPriceVal > 0;
-
-  const assetElements = template.layoutConfig?.assetElements || [];
+  const actions = [
+    { label: 'Edit', icon: Pencil, run: onEdit, style: 'bg-primary text-primary-foreground hover:bg-primary-hover' },
+    { label: 'Duplikat', icon: Copy, run: onDuplicate, style: 'bg-baby text-ink hover:bg-sky/60' },
+    { label: 'Hapus', icon: Trash2, run: onDelete, style: 'bg-red-100 text-red-800 hover:bg-red-200' },
+  ];
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -6 }}
-      transition={{ duration: 0.2 }}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      onClick={onEdit}
+    <article
       className={cn(
-        'relative rounded-2xl overflow-hidden border transition-all duration-300 group flex flex-col h-[275px] cursor-pointer',
-        template.isActive
-          ? 'bg-gradient-to-b from-[#1E293B]/80 to-[#0F172A]/90 border-white/10 hover:border-primary/50 hover:shadow-[0_0_25px_rgba(255,184,0,0.2)]'
-          : 'bg-[#111827]/40 border-white/5 opacity-55 hover:opacity-100'
+        'group relative flex flex-col rounded-3xl overflow-hidden border border-line bg-card transition-all duration-300',
+        'hover:-translate-y-1 hover:border-primary/60 ',
+        busy && 'opacity-60 pointer-events-none'
       )}
     >
-      {/* Top Header Bar */}
-      <div className="absolute top-2.5 inset-x-2.5 z-30 flex items-center justify-between pointer-events-none">
-        <span className="px-2 py-0.5 bg-black/70 backdrop-blur-md rounded-md border border-white/10 text-[8px] font-black uppercase tracking-widest text-primary">
-          {frameBadge}
-        </span>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggle();
-          }}
-          className={cn(
-            'pointer-events-auto px-2 py-0.5 rounded-full border text-[8px] font-black uppercase tracking-widest flex items-center gap-1 transition-all cursor-pointer shadow-md',
-            template.isActive
-              ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.3)]'
-              : 'bg-white/10 border-white/20 text-muted'
-          )}
-          title={template.isActive ? 'Active — click to toggle' : 'Inactive — click to toggle'}
-        >
-          <span
-            className={cn(
-              'w-1.5 h-1.5 rounded-full',
-              template.isActive ? 'bg-emerald-400 animate-pulse' : 'bg-muted'
-            )}
-          />
-          {template.isActive ? 'Active' : 'Off'}
-        </button>
-      </div>
-
-      {/* Canvas Preview Container (Fixed height h-[210px]) */}
-      <div className="relative flex items-center justify-center p-3 pt-9 bg-black/30 h-[210px] flex-shrink-0">
+      <div className="relative h-72 flex items-center justify-center overflow-hidden bg-baby/50">
         <CanvasPreview
           preset={preset}
           bgColor={template.bgColor}
@@ -96,100 +53,92 @@ export const FrameCard: React.FC<FrameCardProps> = ({
           gradientAngle={template.gradientAngle ?? 45}
           gradientStyle={template.gradientStyle || 'linear'}
           textElements={template.textElements || []}
-          assetElements={assetElements}
+          assetElements={template.layoutConfig?.assetElements || []}
+          slots={template.layoutConfig?.slots}
+          frameOnTop={template.layoutConfig?.frameOnTop}
           imageUrl={template.imageUrl}
-          displayWidth={140}
-          maxHeight={150}
-          className="shadow-2xl ring-1 ring-white/10 transition-transform duration-300 group-hover:scale-102"
+          displayWidth={190}
+          maxHeight={236}
+          samplePhotos
+          className={cn(
+            'relative rounded-md ring-1 ring-line transition-transform duration-300 group-hover:scale-105',
+            !template.isActive && 'opacity-40 grayscale'
+          )}
         />
 
-        {/* Hover Actions Overlay */}
-        <AnimatePresence>
-          {hovered && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="absolute inset-0 bg-black/80 backdrop-blur-[3px] flex flex-col items-center justify-center gap-2.5 p-3 z-20"
-            >
-              <p className="text-[10px] font-black uppercase tracking-wider text-white px-2 text-center line-clamp-2">
-                {template.name}
-              </p>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onEdit();
-                  }}
-                  className="p-2 bg-primary text-[#10172A] hover:brightness-110 rounded-xl transition-all shadow-[0_0_12px_rgba(255,184,0,0.4)] cursor-pointer"
-                  title="Edit Style"
-                >
-                  <Edit2 className="w-3.5 h-3.5 stroke-[2.5]" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDuplicate();
-                  }}
-                  className="p-2 bg-white/15 hover:bg-white/25 border border-white/20 rounded-xl text-white transition-all cursor-pointer"
-                  title="Duplicate Style"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                </button>
-                {onOpenStoryboard && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenStoryboard();
-                    }}
-                    className="p-2 bg-emerald-500/20 hover:bg-emerald-500/40 border border-emerald-500/30 rounded-xl text-emerald-400 transition-all cursor-pointer"
-                    title="Buka di Storyboard Dian"
-                  >
-                    <Layers className="w-3.5 h-3.5" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDelete();
-                  }}
-                  className="p-2 bg-red-500/20 hover:bg-red-500/40 border border-red-500/30 rounded-xl text-red-400 transition-all cursor-pointer"
-                  title="Delete Style"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </motion.div>
+        {/* Aksi: muncul saat hover atau fokus keyboard; di layar sentuh selalu terlihat */}
+        <div
+          onClick={onEdit}
+          className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-4 p-4 bg-card/85 cursor-pointer opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-200 pointer-coarse:opacity-100 pointer-coarse:justify-end pointer-coarse:bg-transparent"
+        >
+          <p className="max-w-full text-sm font-bold text-foreground text-center line-clamp-2 pointer-coarse:hidden">{template.name}</p>
+          <div className="flex gap-2">
+            {actions.map(({ label, icon: Icon, run, style }) => (
+              <button
+                key={label}
+                type="button"
+                title={label}
+                aria-label={`${label} ${template.name}`}
+                onClick={e => {
+                  e.stopPropagation();
+                  run();
+                }}
+                className={cn('w-11 h-11 flex items-center justify-center rounded-full transition-colors cursor-pointer', style)}
+              >
+                <Icon className="w-4 h-4" />
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={template.isActive}
+          aria-label={`Tampilkan ${template.name} di kiosk`}
+          title={template.isActive ? 'Tampil di kiosk. Klik untuk menyembunyikan' : 'Tidak tampil di kiosk. Klik untuk menampilkan'}
+          onClick={onToggle}
+          className={cn(
+            'absolute top-3 right-3 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold transition-colors cursor-pointer',
+            template.isActive
+              ? 'bg-card border-emerald-600/40 text-emerald-700 hover:bg-emerald-100'
+              : 'bg-card border-line text-muted hover:text-foreground'
           )}
-        </AnimatePresence>
+        >
+          <span className={cn('w-1.5 h-1.5 rounded-full', template.isActive ? 'bg-emerald-600' : 'bg-muted')} />
+          {template.isActive ? 'Aktif' : 'Draft'}
+        </button>
       </div>
 
-      {/* Footer Info */}
-      <div className="p-3 border-t border-white/5 bg-black/40 flex items-center justify-between gap-2 mt-auto h-[55px]">
-        <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-black text-foreground truncate">{template.name}</p>
-          <p className="text-[9px] font-bold text-muted uppercase tracking-widest mt-0.5">
-            {preset.slots} {preset.slots === 1 ? 'Slot' : 'Slots'}
+      <div className="p-4 space-y-3 border-t border-line">
+        <div>
+          <h3 className="text-sm font-bold text-foreground truncate" title={template.name}>
+            {template.name}
+          </h3>
+          <p className="text-xs text-muted mt-0.5 truncate">
+            {preset.slots} foto · {template.category}
           </p>
         </div>
-        <div className="text-right flex-shrink-0">
-          <p className="text-[9px] font-black text-primary leading-tight">
-            Digital: {hasDigitalPrice ? `Rp ${Number(digitalPriceVal).toLocaleString('id-ID')}` : 'Harga kiosk'}
-          </p>
-          <p className="text-[9px] font-bold text-primary/80 leading-tight mt-0.5">
-            Print: {hasPrintPrice ? `Rp ${Number(digitalPrintPriceVal).toLocaleString('id-ID')}` : 'Harga kiosk'}
-          </p>
-          <span
-            className="inline-block w-2.5 h-2.5 rounded-full border border-white/20 shadow-sm mt-0.5"
-            style={{ background: template.accentColor || '#FFFFFF' }}
-            title={`Accent color: ${template.accentColor}`}
-          />
-        </div>
+        <button
+          type="button"
+          onClick={onEditPrice}
+          title={`Ubah harga semua frame ${preset.label}`}
+          className="w-full grid grid-cols-2 divide-x divide-line rounded-2xl bg-well hover:bg-sky/10 text-left transition-colors cursor-pointer"
+        >
+          <span className="px-3 py-2 min-w-0">
+            <span className="flex items-center gap-1 text-xs text-muted">
+              <Download className="w-3 h-3" /> Digital
+            </span>
+            <span className="block text-sm font-bold text-primary truncate">{priceLabel(template.digitalPrice)}</span>
+          </span>
+          <span className="px-3 py-2 min-w-0">
+            <span className="flex items-center gap-1 text-xs text-muted">
+              <Printer className="w-3 h-3" /> + Cetak
+            </span>
+            <span className="block text-sm font-bold text-primary truncate">{priceLabel(template.digitalPrintPrice)}</span>
+          </span>
+        </button>
       </div>
-    </motion.div>
+    </article>
   );
 };

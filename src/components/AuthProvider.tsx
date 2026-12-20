@@ -190,7 +190,7 @@ export const ErrorBoundary: React.FC<{ children: React.ReactNode }> = ({ childre
           <p className="text-muted">An unexpected error occurred.</p>
           <button
             onClick={() => window.location.reload()}
-            className="px-6 py-2 bg-primary text-white rounded-xl font-bold"
+            className="px-6 py-2 bg-primary text-primary-foreground rounded-xl font-bold"
           >
             Reload Application
           </button>

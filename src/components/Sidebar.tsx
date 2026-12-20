@@ -11,12 +11,9 @@ import {
   ChevronLeft, 
   ChevronRight,
   LogOut,
-  Camera,
-  Smile,
-  Zap
+  Camera
 } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { motion } from 'motion/react';
 import { cn } from '../lib/utils';
 import { useAuth } from './AuthProvider';
 
@@ -44,8 +41,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ role }) => {
     { id: 'dashboard', path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard', superAdminOnly: false },
     { id: 'templates', path: '/templates', icon: ImageIcon, label: 'Gallery Templates', superAdminOnly: false },
     { id: 'sessions', path: '/sessions', icon: History, label: 'Sessions', superAdminOnly: false },
-    { id: 'ai-gen', path: '/ai-gen', icon: Sparkles, label: 'AI Content', superAdminOnly: false },
-    { id: 'storyboard', path: '/storyboard', icon: ImageIcon, label: 'Storyboard', superAdminOnly: false },
+    { id: 'ai-gen', path: '/ai-gen', icon: Sparkles, label: 'AI Agent', superAdminOnly: false },
     { id: 'kiosks', path: '/kiosks', icon: Monitor, label: 'Kiosks', superAdminOnly: false },
     { id: 'analytics', path: '/analytics', icon: BarChart3, label: 'Analytics', superAdminOnly: true },
     { id: 'users', path: '/users', icon: Users, label: 'Users', superAdminOnly: true },
@@ -60,93 +56,71 @@ export const Sidebar: React.FC<SidebarProps> = ({ role }) => {
   const activeId = menuItems.find(item => location.pathname.startsWith(item.path))?.id || 'dashboard';
 
   return (
-    <aside 
+    <aside
       className={cn(
-        "h-screen border-y-0 border-l-0 rounded-none flex flex-col transition-all duration-300 ease-in-out z-50 backdrop-blur-xl relative",
-        "border-r border-white/10 shadow-[5px_0_30px_rgba(0,0,0,0.3)] bg-[#1E293B]",
-        collapsed ? "w-20" : "w-64"
+        'h-screen flex-shrink-0 flex flex-col bg-navy text-cream border-r border-navy-soft transition-[width] duration-300 ease-in-out z-50',
+        collapsed ? 'w-20' : 'w-64'
       )}
     >
-      <div className="p-6 flex items-center gap-3">
-        <div className="w-10 h-10 bg-primary rounded-xl flex items-center justify-center shadow-[0_0_15px_rgba(210,199,184,0.3)]">
-          <Camera className="text-[#10172A] w-6 h-6" />
+      <div className={cn('h-20 flex items-center gap-3', collapsed ? 'justify-center' : 'px-6')}>
+        <div className="w-10 h-10 bg-orange rounded-full flex items-center justify-center flex-shrink-0">
+          <Camera className="text-navy w-5 h-5" />
         </div>
-        {!collapsed && (
-          <span className="font-display font-black text-xl tracking-tighter text-foreground uppercase">
-            Uni<span className="text-primary italic">Smiles</span>
-          </span>
-        )}
+        {!collapsed && <span className="font-hand text-3xl leading-none text-lime">UniSmiles</span>}
       </div>
 
-      <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto custom-scrollbar">
-        {filteredItems.map((item) => (
-          <button
-            key={item.id}
-            onClick={() => navigate(item.path)}
-            className={cn(
-              "w-full flex items-center gap-4 px-4 py-3.5 rounded-2xl transition-all duration-300 group relative overflow-hidden sidebar-menu-hover",
-              activeId === item.id 
-                ? "bg-[#FFB800]/10 text-[#FFB800]" 
-                : "text-muted hover:text-[#F1F5F9]"
-            )}
-          >
-            {/* Vertical Indicator */}
-            {activeId === item.id && (
-              <motion.div 
-                layoutId="activeIndicator"
-                className="absolute left-0 w-1.5 h-6 bg-[#FFB800] rounded-r-full shadow-[4px_0_15px_rgba(255,184,0,0.4)]"
-                initial={{ opacity: 0, x: -10 }}
-                animate={{ opacity: 1, x: 0 }}
-              />
-            )}
-            
-            <item.icon className={cn(
-              "w-5 h-5 transition-all duration-300 group-hover:scale-110",
-              activeId === item.id ? "text-[#FFB800] scale-110 drop-shadow-[0_0_8px_rgba(255,184,0,0.3)]" : "text-muted"
-            )} />
-            {!collapsed && (
-              <span className={cn(
-                "font-black text-[10px] uppercase tracking-[0.2em] transition-colors",
-                activeId === item.id ? "text-[#FFB800]" : "text-muted"
-              )}>{item.label}</span>
-            )}
-          </button>
-        ))}
+      <nav aria-label="Menu utama" className="flex-1 px-3 py-4 space-y-1.5 overflow-y-auto">
+        {filteredItems.map((item) => {
+          const active = activeId === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => navigate(item.path)}
+              aria-current={active ? 'page' : undefined}
+              title={collapsed ? item.label : undefined}
+              className={cn(
+                'w-full h-11 flex items-center gap-3 rounded-full text-sm text-left whitespace-nowrap transition-colors cursor-pointer',
+                collapsed ? 'justify-center' : 'px-4',
+                active ? 'bg-lime text-ink font-semibold' : 'text-cream/85 font-medium hover:bg-navy-soft hover:text-cream'
+              )}
+            >
+              <item.icon className="w-5 h-5 flex-shrink-0" />
+              {!collapsed && <span>{item.label}</span>}
+            </button>
+          );
+        })}
       </nav>
 
-      {!collapsed && (
-        <div className="px-6 py-4 mx-3 mb-2 bg-black/20 rounded-2xl border border-white/5 flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#0F172A] border border-white/10 flex items-center justify-center overflow-hidden">
-             <div className="w-full h-full bg-emerald-500/20 flex items-center justify-center text-emerald-400 font-black text-xs">
-               {initials}
-             </div>
-          </div>
-          <div className="flex-1 overflow-hidden">
-             <p className="text-[10px] font-black text-foreground uppercase tracking-tight truncate" title={displayName}>
-               {displayName}
-             </p>
-             <p className="text-[8px] font-black text-emerald-400 uppercase tracking-widest truncate" title={roleLabel}>
-               {roleLabel}
-             </p>
-          </div>
+      <div className="p-3 space-y-1">
+        <div className={cn('flex items-center gap-3 rounded-2xl', collapsed ? 'justify-center py-2' : 'mb-2 p-3 bg-navy-soft')}>
+          <span className="w-9 h-9 rounded-full bg-primary text-primary-foreground text-xs font-semibold flex items-center justify-center flex-shrink-0">
+            {initials}
+          </span>
+          {!collapsed && (
+            <div className="min-w-0">
+              <p className="text-sm font-semibold truncate" title={displayName}>{displayName}</p>
+              <p className="text-xs text-cream/75 truncate" title={roleLabel}>{roleLabel}</p>
+            </div>
+          )}
         </div>
-      )}
-
-      <div className="p-4 border-t border-white/5 space-y-1">
-        <button 
+        <button
+          type="button"
           onClick={() => setCollapsed(!collapsed)}
-          className="w-full flex items-center gap-3 px-4 py-3 text-muted hover:text-foreground transition-all rounded-xl hover:bg-white/5"
+          aria-label={collapsed ? 'Lebarkan menu' : 'Kecilkan menu'}
+          className={cn('w-full h-10 flex items-center gap-3 rounded-full text-sm text-cream/85 hover:bg-navy-soft transition-colors cursor-pointer', collapsed ? 'justify-center' : 'px-4')}
         >
           {collapsed ? <ChevronRight className="w-5 h-5" /> : <ChevronLeft className="w-5 h-5" />}
-          {!collapsed && <span className="font-bold text-sm">Minimize</span>}
+          {!collapsed && 'Minimize'}
         </button>
-        <button 
+        <button
+          type="button"
           onClick={handleLogout}
-          className="w-full flex items-center gap-3 px-4 py-3 text-red-400/80 hover:text-red-400 transition-all rounded-xl hover:bg-red-500/10 group"
           title="Logout"
+          className={cn('w-full h-10 flex items-center gap-3 rounded-full text-sm text-[#FF9B70] hover:bg-navy-soft transition-colors cursor-pointer', collapsed ? 'justify-center' : 'px-4')}
         >
-          <LogOut className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />
-          {!collapsed && <span className="font-bold text-sm">Logout</span>}
+          <LogOut className="w-5 h-5" />
+          {!collapsed && 'Logout'}
         </button>
       </div>
     </aside>

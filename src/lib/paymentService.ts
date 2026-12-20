@@ -12,7 +12,8 @@
  */
 
 import api from './api';
-import { DataSourceMode, getDataSourceMode } from './dataSourceConfig';
+import { DataSourceMode, getOperationalDataSourceMode } from './dataSourceConfig';
+import { assertTemplateMutationAllowed, isTemplateLiveMode } from './templates';
 
 export const ENABLE_BACKEND_MUTATIONS = false;
 export const VERIFIED_STAGING_ALLOWLIST: string[] = [];
@@ -32,13 +33,13 @@ export function normalizePaymentStatus(rawStatus: unknown): TransactionStatus {
     return 'unknown';
   }
   const s = String(rawStatus).trim().toLowerCase();
-  if (s === 'paid' || s === 'success') {
+  if (s === 'paid' || s === 'success' || s === 'verified') {
     return 'paid';
   }
   if (s === 'pending') {
     return 'pending';
   }
-  if (s === 'failed') {
+  if (s === 'failed' || s === 'rejected') {
     return 'failed';
   }
   if (s === 'expired') {
@@ -601,7 +602,7 @@ export function redactSensitiveData(raw: string): string {
  * Throws on HTTP 401/403 to prevent unauthenticated data exposure.
  */
 export async function fetchTransactionsService(options?: { mode?: DataSourceMode }): Promise<TransactionItem[]> {
-  const mode = options?.mode || getDataSourceMode();
+  const mode = options?.mode || getOperationalDataSourceMode();
 
   if (mode === 'SAFE_SIMULATION') {
     // Mode SAFE SIMULATION: Seluruh halaman menggunakan fixture sintetis yang konsisten tanpa memanggil API produksi
@@ -610,9 +611,10 @@ export async function fetchTransactionsService(options?: { mode?: DataSourceMode
 
   // Mode AUTHORIZED_READ_ONLY: Pembacaan GET backend yang diizinkan
   try {
-    // Attempt to query transactions endpoint if backend implements it
-    const res = await api.get('/admin/transactions');
-    if (res.data?.success && Array.isArray(res.data?.data)) {
+    // Attempt to query transactions endpoint if backend implements it.
+    // Backend di komputer sendiri pasti belum punya, jadi langsung ke sesi.
+    const res = isTemplateLiveMode() ? null : await api.get('/admin/transactions');
+    if (res?.data?.success && Array.isArray(res.data?.data)) {
       return res.data.data.map((raw: any) => ({
         id: String(raw.id || raw.transaction_code),
         transaction_code: raw.transaction_code || raw.id,
@@ -664,15 +666,15 @@ export async function fetchTransactionsService(options?: { mode?: DataSourceMode
           id: realTxCode ? `TRX-${realTxCode}` : `TRX-${cleanId || idx + 1}`,
           transaction_code: txCode,
           session_id: cleanId,
-          session_code: cleanId,
+          session_code: s.session_code || cleanId,
           kiosk_id: s.kiosk_id || 'kiosk-01',
           kiosk_name: s.kiosk_name || 'UniSmiles Kiosk',
-          partner_id: s.partner_id,
+          partner_id: s.partner_id ?? s.user_id ?? undefined,
           partner_name: s.partner_name,
           amount: Math.round(Number(s.amount) || 0),
           payment_method: s.payment_method || 'qris',
           status,
-          verification_method: 'qris_visual_proof',
+          verification_method: s.payment_method === 'manual_override' ? 'manual_override' : 'qris_visual_proof',
           provider_detected: isPaid ? (s.provider_detected || 'QRIS Dynamic') : undefined,
           paid_at: isPaid ? (s.paid_at || s.timestamp) : null,
           verified_at: isPaid ? (s.verified_at || s.timestamp) : null,
@@ -727,10 +729,31 @@ export async function fetchPaymentVerificationAttempts(sessionId: string): Promi
     if (status === 401 || status === 403) {
       throw err;
     }
+    if (isTemplateLiveMode()) {
+      if (status === 404) return [];
+      throw err;
+    }
   }
+
+  if (isTemplateLiveMode()) return [];
 
   // Safe simulation fallback
   return SEED_VERIFICATION_ATTEMPTS[cleanId] || [];
+}
+
+/**
+ * Keputusan manual admin atas bukti bayar yang gagal dibaca otomatis.
+ * Hanya jalan bila tersambung ke backend di komputer sendiri.
+ */
+export async function overridePaymentAttempt(
+  attemptId: string,
+  action: 'approve' | 'reject',
+  reason: string
+): Promise<void> {
+  const cleanReason = reason.trim();
+  if (!cleanReason) throw new Error('Tulis alasan keputusan terlebih dahulu.');
+  assertTemplateMutationAllowed(api.defaults.baseURL || '');
+  await api.post(`/admin/payment-verifications/attempts/${encodeURIComponent(attemptId)}/override`, { action, reason: cleanReason });
 }
 
 /**
@@ -760,14 +783,19 @@ export async function fetchPaymentProfileService(): Promise<PaymentProfile> {
         qris_image_url: paymentData.qris_image_url || null,
         show_digital_package: paymentData.show_digital_package !== false,
         show_print_package: paymentData.show_print_package !== false,
-        show_cursor_lock_icon: !!paymentData.show_cursor_lock_icon,
-        show_calibration_icon: !!paymentData.show_calibration_icon,
+        show_cursor_lock_icon: paymentData.show_cursor_lock_icon !== false,
+        show_calibration_icon: paymentData.show_calibration_icon !== false,
         isSimulated: false
       };
     }
+    // Akun yang belum pernah menyimpan profil: pakai bawaan backend, bukan gambar contoh.
+    if (isTemplateLiveMode() && res.data?.success) {
+      return { ...DEFAULT_PAYMENT_PROFILE, qris_image_url: null, show_cursor_lock_icon: true, show_calibration_icon: true, isSimulated: false };
+    }
   } catch (err: any) {
     const status = err?.response?.status || err?.status;
-    if (status === 401 || status === 403) {
+    // Di mode data asli, nilai bawaan tidak boleh menyamar sebagai pengaturan tersimpan.
+    if (status === 401 || status === 403 || isTemplateLiveMode()) {
       throw err;
     }
   }
@@ -780,6 +808,12 @@ export async function fetchPaymentProfileService(): Promise<PaymentProfile> {
  * Fail-closed safeguard: Blocks live mutation if ENABLE_BACKEND_MUTATIONS is false.
  */
 export async function savePaymentProfileService(payload: Partial<PaymentProfile>): Promise<PaymentProfile> {
+  if (isTemplateLiveMode()) {
+    assertTemplateMutationAllowed(api.defaults.baseURL || '');
+    const { merchant_name, display_name, payment_required, unique_amount_enabled, session_ttl_minutes, show_digital_package, show_print_package, show_cursor_lock_icon, show_calibration_icon } = payload;
+    await api.put('/admin/payment-profile', { merchant_name, display_name, payment_required, unique_amount_enabled, session_ttl_minutes, show_digital_package, show_print_package, show_cursor_lock_icon, show_calibration_icon });
+    return fetchPaymentProfileService();
+  }
   if (!ENABLE_BACKEND_MUTATIONS) {
     // Return safely simulated update without sending live PUT
     return {
@@ -791,4 +825,14 @@ export async function savePaymentProfileService(payload: Partial<PaymentProfile>
 
   const res = await api.put('/admin/payment-profile', payload);
   return res.data?.data || payload;
+}
+
+/** Mengganti gambar QRIS statis. Di luar mode data asli hanya pratinjau lokal. */
+export async function uploadPaymentQrisService(file: File): Promise<string> {
+  if (!isTemplateLiveMode()) return URL.createObjectURL(file);
+  assertTemplateMutationAllowed(api.defaults.baseURL || '');
+  const form = new FormData();
+  form.append('qris_image', file);
+  const res = await api.post('/admin/payment-profile/qris', form, { headers: { 'Content-Type': 'multipart/form-data' } });
+  return res.data.url;
 }

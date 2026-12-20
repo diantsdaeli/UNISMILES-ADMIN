@@ -18,7 +18,11 @@
  */
 
 import api from './api';
-import { DataSourceMode, getDataSourceMode } from './dataSourceConfig';
+import { DataSourceMode, getOperationalDataSourceMode } from './dataSourceConfig';
+import { summarizeSessions } from './analyticsService';
+import { formatLastHeartbeat } from './kioskService';
+import type { SessionItem } from './sessionService';
+import type { Kiosk } from '../KioskContext';
 
 export interface DashboardStats {
   totalSessions: { value: number; growth: number; trend: 'up' | 'down' | 'neutral' };
@@ -358,7 +362,7 @@ export function normalizeBackendDashboardResponse(
  * Fetch data Dashboard utama dengan adapter resmi.
  */
 export async function fetchDashboardData(options: FetchDashboardOptions = {}): Promise<DashboardData> {
-  const activeMode = options.mode || getDataSourceMode();
+  const activeMode = options.mode || getOperationalDataSourceMode();
   const isSuperAdmin = options.userRole === 'Super Admin' || options.userRole === 'admin';
 
   if (activeMode === 'SAFE_SIMULATION') {
@@ -396,4 +400,52 @@ export async function fetchDashboardData(options: FetchDashboardOptions = {}): P
     (error as any).isFailClosed = true;
     throw error;
   }
+}
+
+/**
+ * Melengkapi angka agregat backend dengan data sesi dan kiosk asli.
+ *
+ * GET /admin/dashboard hanya mengirim enam angka total, sehingga grafik,
+ * popularitas frame, dan daftar kiosk harus disusun dari sumber lain.
+ */
+export function enrichDashboardWithLiveData(
+  base: DashboardData,
+  sessions: SessionItem[],
+  kiosks: Kiosk[],
+  range: '7' | '30' | '90'
+): DashboardData {
+  const trends = summarizeSessions(sessions, Number(range));
+  const top = trends.templateShare[0];
+  const neutral = { growth: 0, trend: 'neutral' as const };
+  return {
+    ...base,
+    hasData: base.hasData || kiosks.length > 0,
+    stats: {
+      totalSessions: { value: trends.total, ...neutral },
+      photosPrinted: { value: trends.photos, ...neutral },
+      revenueToday: {
+        value: trends.paidRevenue,
+        ...neutral,
+        label: 'Pendapatan lunas',
+        sublabel: `${range} hari terakhir, hanya pembayaran terverifikasi`,
+        isVerifiedPaid: true,
+      },
+      activeKiosks: {
+        online: kiosks.filter(k => k.status === 'online').length,
+        idle: kiosks.filter(k => k.status === 'idle').length,
+        offline: kiosks.filter(k => k.status === 'offline' || k.status === 'unknown').length,
+        total: kiosks.length,
+      },
+    },
+    revenueChart: trends.revenueByDay,
+    popularityChart: trends.templateShare.slice(0, 5).map(t => ({ name: t.name, value: t.percent })),
+    topTemplate: top ? { name: top.name, usageCount: top.usage } : null,
+    kioskStatus: kiosks.map(k => ({
+      id: k.id,
+      name: k.name,
+      location: k.location || 'Lokasi belum diisi',
+      status: k.status === 'unknown' ? 'offline' : k.status,
+      lastSeen: formatLastHeartbeat(k.lastHeartbeat),
+    })),
+  };
 }

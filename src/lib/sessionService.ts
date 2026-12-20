@@ -1,7 +1,7 @@
-import { ENABLE_BACKEND_MUTATIONS, ServiceExecutionOptions } from './templates';
+import { ENABLE_BACKEND_MUTATIONS, ServiceExecutionOptions, assertTemplateMutationAllowed } from './templates';
 import { resolvePublicUrl } from './urls';
 import api from './api';
-import { DataSourceMode, getDataSourceMode } from './dataSourceConfig';
+import { DataSourceMode, getOperationalDataSourceMode } from './dataSourceConfig';
 
 export interface SessionPhoto {
   url: string;
@@ -24,6 +24,12 @@ export interface SessionItem {
   payment_status?: 'paid' | 'pending' | 'failed' | 'expired' | string; // Status pembayaran dari gateway/backend
   transaction_id?: string; // ID transaksi resmi jika ada di backend
   transaction_code?: string; // Kode transaksi resmi jika ada di backend
+  session_code?: string; // Kode sesi apa adanya dari backend
+  payment_method?: string;
+  provider_detected?: string;
+  package_type?: 'digital' | 'digital_print' | string;
+  ended_at?: string | null;
+  partner_name?: string;
   kiosk_id: string; // ID kiosk pemilik sesi
   kiosk_name: string; // Nama kiosk yang terbaca manusia
   user_id?: string | number; // ID pemilik kiosk (untuk isolasi Admin Mitra)
@@ -252,11 +258,12 @@ export const normalizeSession = (raw: any): SessionItem => {
   let payment_status: 'paid' | 'pending' | 'failed' | 'expired' | 'unknown' | 'unverified' | string = 'unknown';
   if (rawPaymentStatus !== undefined && rawPaymentStatus !== null && String(rawPaymentStatus).trim() !== '') {
     const ps = String(rawPaymentStatus).trim().toLowerCase();
-    if (ps === 'paid' || ps === 'success') {
+    // Backend menandai sesi lunas dengan 'verified' dan penolakan admin dengan 'rejected'.
+    if (ps === 'paid' || ps === 'success' || ps === 'verified') {
       payment_status = 'paid';
     } else if (ps === 'pending') {
       payment_status = 'pending';
-    } else if (ps === 'failed') {
+    } else if (ps === 'failed' || ps === 'rejected') {
       payment_status = 'failed';
     } else if (ps === 'expired') {
       payment_status = 'expired';
@@ -289,6 +296,12 @@ export const normalizeSession = (raw: any): SessionItem => {
     payment_status,
     transaction_id,
     transaction_code,
+    session_code: raw?.session_code ? String(raw.session_code) : undefined,
+    payment_method: raw?.payment_method ?? undefined,
+    provider_detected: raw?.provider_detected ?? undefined,
+    package_type: raw?.package_type ?? undefined,
+    ended_at: raw?.ended_at ?? undefined,
+    partner_name: raw?.partner_name ?? undefined,
     kiosk_id,
     kiosk_name,
     user_id,
@@ -439,8 +452,9 @@ export const filterSessions = (sessions: SessionItem[], filters: SessionFilters)
   const statusFilter = filters.status || 'All Status';
   const templateFilter = filters.template || 'All Templates';
   const kioskFilter = filters.kiosk || 'All Kiosks';
-  const start = filters.startDate ? new Date(filters.startDate) : null;
-  const end = filters.endDate ? new Date(filters.endDate + 'T23:59:59.999Z') : null;
+  // Tanpa akhiran Z supaya batas harinya mengikuti jam setempat, bukan UTC.
+  const start = filters.startDate ? new Date(filters.startDate + 'T00:00:00') : null;
+  const end = filters.endDate ? new Date(filters.endDate + 'T23:59:59.999') : null;
 
   return sessions.filter(session => {
     // 1. Search (ID, Template, Kiosk Name, Kiosk ID)
@@ -498,7 +512,7 @@ export const sanitizeCsvField = (field: string | number | null | undefined): str
  * Generate string CSV aman dari daftar sesi yang terfilter
  */
 export const generateExportCSV = (sessions: SessionItem[]): string => {
-  const headers = ['Session ID', 'Kiosk ID', 'Kiosk Name', 'Date & Time', 'Template', 'Amount (IDR)', 'Status', 'Total Photos'];
+  const headers = ['Session ID', 'Kiosk ID', 'Kiosk Name', 'Date & Time', 'Template', 'Amount (IDR)', 'Status', 'Total Photos', 'Payment Status', 'Transaction Code'];
   const rows = sessions.map(s => [
     sanitizeCsvField(s.id),
     sanitizeCsvField(s.kiosk_id),
@@ -508,6 +522,8 @@ export const generateExportCSV = (sessions: SessionItem[]): string => {
     sanitizeCsvField(s.amount),
     sanitizeCsvField(s.status),
     sanitizeCsvField(s.photos.length),
+    sanitizeCsvField(s.payment_status),
+    sanitizeCsvField(s.transaction_code),
   ]);
 
   return [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
@@ -580,7 +596,7 @@ export interface SessionServiceExecutionOptions extends ServiceExecutionOptions 
  * - AUTHORIZED_READ_ONLY: Membaca live backend (/admin/sessions), fail-closed pada 401/403.
  */
 export const fetchSessionsService = async (options?: SessionServiceExecutionOptions): Promise<SessionItem[]> => {
-  const mode = options?.mode || (options?.simulate !== undefined ? (options.simulate ? 'SAFE_SIMULATION' : 'AUTHORIZED_READ_ONLY') : getDataSourceMode());
+  const mode = options?.mode || (options?.simulate !== undefined ? (options.simulate ? 'SAFE_SIMULATION' : 'AUTHORIZED_READ_ONLY') : getOperationalDataSourceMode());
 
   if (mode === 'SAFE_SIMULATION') {
     // Mode SAFE SIMULATION: Seluruh halaman menggunakan fixture sintetis yang konsisten tanpa memanggil API produksi
@@ -616,3 +632,29 @@ export const fetchSessionsService = async (options?: SessionServiceExecutionOpti
   }
 };
 
+
+export interface PrintJobStatus {
+  job_id: string;
+  status: 'queued' | 'printing' | 'success' | 'failed' | string;
+  error_message?: string | null;
+}
+
+const sessionPath = (sessionCode: string) => `/admin/sessions/${encodeURIComponent(sessionCode)}`;
+
+/** Mengirim halaman unduh foto ke pelanggan. Butuh SMTP atau Resend aktif di backend. */
+export async function sendSessionEmail(sessionCode: string, email: string): Promise<void> {
+  assertTemplateMutationAllowed(api.defaults.baseURL || '');
+  await api.post(`${sessionPath(sessionCode)}/send-email`, { email });
+}
+
+/** Mengantrekan cetak ulang di kiosk asal sesi; gambar dan ukuran kertas ditentukan backend. */
+export async function reprintSession(sessionCode: string, copies = 1): Promise<PrintJobStatus> {
+  assertTemplateMutationAllowed(api.defaults.baseURL || '');
+  const res = await api.post(`${sessionPath(sessionCode)}/print`, { copies });
+  return res.data.data;
+}
+
+export async function fetchPrintJob(sessionCode: string, jobId: string): Promise<PrintJobStatus> {
+  const res = await api.get(`${sessionPath(sessionCode)}/print-jobs/${encodeURIComponent(jobId)}`);
+  return res.data.data;
+}

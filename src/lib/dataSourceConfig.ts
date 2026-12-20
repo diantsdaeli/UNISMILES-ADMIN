@@ -8,6 +8,8 @@
  * Default: SAFE_SIMULATION (sesuai instruksi: "pertahankan SAFE SIMULATION sebagai default").
  */
 
+import { isTemplateLiveMode } from './templates';
+
 export type DataSourceMode = 'SAFE_SIMULATION' | 'AUTHORIZED_READ_ONLY';
 
 export const DEFAULT_DATA_SOURCE_MODE: DataSourceMode = 'SAFE_SIMULATION';
@@ -28,6 +30,15 @@ export function getDataSourceMode(): DataSourceMode {
     }
   }
   return _memoryMode;
+}
+
+/**
+ * Mode data untuk halaman operasional (Dashboard, Sessions, Kiosks, Analytics).
+ * Saat admin tersambung ke backend di komputer sendiri, halaman itu selalu
+ * memakai data asli; pilihan simulasi hanya berlaku di luar mode lokal.
+ */
+export function getOperationalDataSourceMode(): DataSourceMode {
+  return isTemplateLiveMode() ? 'AUTHORIZED_READ_ONLY' : getDataSourceMode();
 }
 
 export function setDataSourceMode(mode: DataSourceMode): void {

@@ -178,7 +178,7 @@ export const Stickers: React.FC = () => {
           prev.map(s => s.id === editingStickerId ? { ...s, ...newSticker } : s)
         );
         toast.success('Sticker berhasil diperbarui.', {
-          icon: <CheckCircle2 className="w-5 h-5 text-green-400" />
+          icon: <CheckCircle2 className="w-5 h-5 text-emerald-700" />
         });
       } else {
         const sticker: Sticker = {
@@ -187,7 +187,7 @@ export const Stickers: React.FC = () => {
         };
         setStickers(prev => [sticker, ...prev]);
         toast.success('Sticker baru berhasil ditambahkan.', {
-          icon: <CheckCircle2 className="w-5 h-5 text-green-400" />
+          icon: <CheckCircle2 className="w-5 h-5 text-emerald-700" />
         });
       }
 
@@ -221,18 +221,18 @@ export const Stickers: React.FC = () => {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-5xl font-black tracking-tighter uppercase leading-[0.8] mb-2 flex items-center gap-3">
+          <h1 className="text-4xl leading-tight text-primary flex items-center gap-3">
             Stickers
           </h1>
-          <p className="text-muted text-[10px] font-black uppercase tracking-[0.3em] opacity-60">
-            Manage overlays & stickers for Storyboard Studio
+          <p className="text-muted text-xs font-semibold opacity-60">
+            Manage overlays & stickers for Gallery Templates
           </p>
         </div>
         
         <div className="flex items-center gap-4">
           <button 
             onClick={resetDefaults}
-            className="px-6 py-3 bg-white/5 border border-white/5 text-muted hover:text-foreground font-black uppercase tracking-widest text-[9px] rounded-2xl hover:bg-white/10 transition-all flex items-center gap-2 cursor-pointer"
+            className="px-6 py-3 bg-well border border-line text-muted hover:text-foreground font-semibold text-xs rounded-2xl hover:bg-baby/50 transition-all flex items-center gap-2 cursor-pointer"
           >
             <RotateCcw className="w-4 h-4" />
             Reset Defaults
@@ -258,11 +258,11 @@ export const Stickers: React.FC = () => {
       </div>
 
       {/* Module Navigation Tabs */}
-      <div className="flex gap-6 border-b border-white/5 pb-2">
+      <div className="flex gap-6 border-b border-line pb-2">
         <button
           onClick={() => navigate('/templates')}
           className={cn(
-            "pb-3 text-xs font-black uppercase tracking-widest border-b-2 transition-all cursor-pointer",
+            "pb-3 text-xs font-semibold border-b-2 transition-all cursor-pointer",
             "border-transparent text-muted hover:text-foreground"
           )}
         >
@@ -271,7 +271,7 @@ export const Stickers: React.FC = () => {
         <button
           onClick={() => navigate('/templates/stickers')}
           className={cn(
-            "pb-3 text-xs font-black uppercase tracking-widest border-b-2 transition-all cursor-pointer",
+            "pb-3 text-xs font-semibold border-b-2 transition-all cursor-pointer",
             "border-primary text-primary"
           )}
         >
@@ -280,14 +280,14 @@ export const Stickers: React.FC = () => {
       </div>
 
       {/* Search & Filter Toolbar */}
-      <div className="flex flex-col md:flex-row gap-6 justify-between items-center bg-[#0B0F19] p-6 rounded-[2rem] border border-white/5">
+      <div className="flex flex-col md:flex-row gap-6 justify-between items-center bg-well p-6 rounded-3xl border border-line">
         <div className="relative w-full md:w-[400px]">
           <Search className="absolute left-6 top-1/2 -translate-y-1/2 w-4 h-4 text-primary" />
           <input
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             placeholder="Search stickers by name..."
-            className="w-full bg-black/40 border border-white/5 rounded-2xl pl-14 pr-6 py-4 outline-none focus:border-primary/40 font-black text-sm text-foreground transition-all"
+            className="w-full bg-well border border-line rounded-2xl pl-14 pr-6 py-4 outline-none focus:border-primary/40 font-semibold text-sm text-foreground transition-all"
           />
         </div>
         <div className="flex gap-3 overflow-x-auto pb-2 w-full md:w-auto scrollbar-hide scroll-smooth">
@@ -296,10 +296,10 @@ export const Stickers: React.FC = () => {
               key={cat}
               onClick={() => setCategoryFilter(cat)}
               className={cn(
-                "px-8 py-3 rounded-2xl text-[10px] font-black uppercase tracking-[0.2em] transition-all whitespace-nowrap border cursor-pointer",
+                "px-8 py-3 rounded-2xl text-xs font-semibold transition-all whitespace-nowrap border cursor-pointer",
                 categoryFilter === cat 
-                  ? "bg-primary text-[#10172A] shadow-xl shadow-primary/20 border-primary" 
-                  : "bg-white/5 border-transparent text-primary/40 hover:bg-white/10 hover:text-primary"
+                  ? "bg-primary text-primary-foreground shadow-soft shadow-primary/20 border-primary" 
+                  : "bg-well border-transparent text-primary hover:bg-baby/50 hover:text-primary"
               )}
             >
               {cat}
@@ -309,7 +309,7 @@ export const Stickers: React.FC = () => {
       </div>
 
       {/* Stickers Grid */}
-      <div className="bg-[#0B0F19] border border-white/5 rounded-[3rem] p-8 shadow-2xl">
+      <div className="bg-well border border-line rounded-3xl p-8 shadow-soft">
         <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-6">
           <AnimatePresence mode="popLayout">
             {filteredStickers.map((sticker) => (
@@ -319,17 +319,17 @@ export const Stickers: React.FC = () => {
                 initial={{ opacity: 0, scale: 0.9 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.9 }}
-                className="group relative bg-[#020617] hover:bg-[#10172A] border border-white/5 hover:border-primary/40 rounded-3xl p-6 aspect-square flex flex-col items-center justify-center gap-4 transition-all shadow-xl overflow-hidden"
+                className="group relative bg-well hover:bg-well border border-line hover:border-primary/40 rounded-3xl p-6 aspect-square flex flex-col items-center justify-center gap-4 transition-all shadow-soft overflow-hidden"
               >
                 {/* Active / Inactive Badge Toggle */}
                 <div className="absolute top-4 left-4 z-20">
                   <button 
                     onClick={(e) => { e.stopPropagation(); toggleStickerStatus(sticker.id); }}
                     className={cn(
-                      "px-2.5 py-1 rounded-full text-[8px] font-black uppercase tracking-widest border transition-all cursor-pointer flex items-center gap-1",
+                      "px-2.5 py-1 rounded-full text-xs font-semibold border transition-all cursor-pointer flex items-center gap-1",
                       sticker.status === 'active' 
-                        ? "bg-primary/10 border-primary/20 text-primary" 
-                        : "bg-white/5 border-white/10 text-muted"
+                        ? "bg-sky/10 border-primary/20 text-primary" 
+                        : "bg-well border-line text-muted"
                     )}
                   >
                     <span className={cn("w-1.5 h-1.5 rounded-full", sticker.status === 'active' ? "bg-primary animate-pulse" : "bg-muted")} />
@@ -341,20 +341,20 @@ export const Stickers: React.FC = () => {
                 <div className="absolute top-4 right-4 flex gap-1.5 opacity-0 group-hover:opacity-100 transition-all z-20">
                   <button 
                     onClick={(e) => { e.stopPropagation(); handleEditClick(sticker); }}
-                    className="p-2 bg-white/5 hover:bg-white/10 border border-white/5 text-muted hover:text-foreground rounded-xl transition-all cursor-pointer"
+                    className="p-2 bg-well hover:bg-baby/50 border border-line text-muted hover:text-foreground rounded-xl transition-all cursor-pointer"
                   >
                     <Pencil className="w-3.5 h-3.5" />
                   </button>
                   <button 
                     onClick={(e) => { e.stopPropagation(); removeSticker(sticker.id); }}
-                    className="p-2 bg-red-500/10 hover:bg-red-500 border border-red-500/20 text-red-400 hover:text-white rounded-xl transition-all cursor-pointer"
+                    className="p-2 bg-red-500/10 hover:bg-red-500 border border-red-500/20 text-red-700 hover:text-white rounded-xl transition-all cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
                 {/* Thumbnail Area with Checkerboard Background */}
-                <div className="relative w-24 h-24 rounded-2xl flex items-center justify-center overflow-hidden bg-black/30 border border-white/5 group-hover:scale-105 transition-transform duration-500">
+                <div className="relative w-24 h-24 rounded-2xl flex items-center justify-center overflow-hidden bg-well border border-line group-hover:scale-105 transition-transform duration-500">
                   <div className="absolute inset-0 opacity-[0.05]" style={{ backgroundImage: 'radial-gradient(circle at 1px 1px, white 1px, transparent 0)', backgroundSize: '8px 8px' }} />
                   <div className="relative z-10 text-5xl drop-shadow-xl flex items-center justify-center w-full h-full p-3">
                     {sticker.isEmoji ? (
@@ -372,8 +372,8 @@ export const Stickers: React.FC = () => {
 
                 {/* Sticker Info */}
                 <div className="text-center w-full mt-2">
-                  <p className="text-[10px] font-black uppercase tracking-widest text-[#F1F5F9] truncate px-2">{sticker.name}</p>
-                  <p className="text-[8px] text-primary/60 font-black uppercase tracking-[0.2em] mt-1">{sticker.category}</p>
+                  <p className="text-xs font-semibold text-foreground truncate px-2">{sticker.name}</p>
+                  <p className="text-xs text-primary font-semibold mt-1">{sticker.category}</p>
                 </div>
               </motion.div>
             ))}
@@ -393,7 +393,7 @@ export const Stickers: React.FC = () => {
       {/* Add / Edit Sticker Modal */}
       <AnimatePresence>
         {isModalOpen && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm">
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-navy/65 backdrop-blur-sm">
             <motion.div 
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -407,7 +407,7 @@ export const Stickers: React.FC = () => {
               initial={{ scale: 0.9, opacity: 0, y: 20 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.9, opacity: 0, y: 20 }}
-              className="bg-[#1E293B] border border-white/5 w-full max-w-md p-10 relative overflow-hidden rounded-[3rem] shadow-2xl z-10"
+              className="bg-card border border-line w-full max-w-md p-10 relative overflow-hidden rounded-3xl shadow-soft z-10"
             >
               {/* Saving Overlay */}
               <AnimatePresence>
@@ -416,11 +416,11 @@ export const Stickers: React.FC = () => {
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
-                    className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#10172A]/85 backdrop-blur-xl"
+                    className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-well backdrop-blur-xl"
                   >
                     <div className="flex flex-col items-center gap-6">
                       <div className="relative w-20 h-20 flex items-center justify-center">
-                        <div className="absolute inset-0 border-4 border-white/5 rounded-full" />
+                        <div className="absolute inset-0 border-4 border-line rounded-full" />
                         <motion.div 
                           className="absolute inset-0"
                           animate={{ rotate: 360 }}
@@ -437,7 +437,7 @@ export const Stickers: React.FC = () => {
                           </svg>
                         </motion.div>
                       </div>
-                      <p className="text-[10px] font-black uppercase tracking-[0.4em] text-primary">Saving changes</p>
+                      <p className="text-xs font-semibold text-primary">Saving changes</p>
                     </div>
                   </motion.div>
                 )}
@@ -452,7 +452,7 @@ export const Stickers: React.FC = () => {
                 <X className="w-6 h-6" />
               </button>
 
-              <h2 className="text-2xl font-black tracking-tighter uppercase mb-8 flex items-center gap-2">
+              <h2 className="text-2xl font-semibold mb-8 flex items-center gap-2">
                 <StickerIcon className="w-6 h-6 text-primary" />
                 {editingStickerId ? 'Edit Sticker' : 'New Sticker'}
               </h2>
@@ -460,12 +460,12 @@ export const Stickers: React.FC = () => {
               <form onSubmit={saveSticker} className="space-y-6">
                 {/* Sticker Name */}
                 <div className="space-y-2">
-                  <label className="text-[9px] font-black text-muted uppercase tracking-widest ml-1">Sticker Identity</label>
+                  <label className="text-xs font-semibold text-muted ml-1">Sticker Identity</label>
                   <input 
                     required
                     value={newSticker.name}
                     onChange={e => setNewSticker({...newSticker, name: e.target.value})}
-                    className="w-full bg-black/20 border border-white/5 rounded-2xl px-6 py-4 outline-none focus:border-primary/40 font-black text-sm text-foreground"
+                    className="w-full bg-well border border-line rounded-2xl px-6 py-4 outline-none focus:border-primary/40 font-semibold text-sm text-foreground"
                     placeholder="e.g. Birthday Balloon"
                   />
                 </div>
@@ -473,43 +473,43 @@ export const Stickers: React.FC = () => {
                 {/* Grid layout for Category & Status */}
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <label className="text-[9px] font-black text-muted uppercase tracking-widest ml-1">Category</label>
+                    <label className="text-xs font-semibold text-muted ml-1">Category</label>
                     <div className="relative">
                       <select 
                         value={newSticker.category}
                         onChange={e => setNewSticker({...newSticker, category: e.target.value})}
-                        className="w-full bg-black/20 border border-white/5 rounded-2xl px-6 py-4 outline-none focus:border-primary/40 font-black text-[10px] uppercase tracking-widest appearance-none text-foreground cursor-pointer"
+                        className="w-full bg-well border border-line rounded-2xl px-6 py-4 outline-none focus:border-primary/40 font-semibold text-xs appearance-none text-foreground cursor-pointer"
                       >
                         {categories.filter(c => c !== 'All').map(c => (
-                          <option key={c} value={c} className="bg-[#1E293B]">{c}</option>
+                          <option key={c} value={c} className="bg-card">{c}</option>
                         ))}
                       </select>
                     </div>
                   </div>
 
                   <div className="space-y-2">
-                    <label className="text-[9px] font-black text-muted uppercase tracking-widest ml-1">Status</label>
+                    <label className="text-xs font-semibold text-muted ml-1">Status</label>
                     <select 
                       value={newSticker.status}
                       onChange={e => setNewSticker({...newSticker, status: e.target.value as 'active' | 'inactive'})}
-                      className="w-full bg-black/20 border border-white/5 rounded-2xl px-6 py-4 outline-none focus:border-primary/40 font-black text-[10px] uppercase tracking-widest appearance-none text-foreground cursor-pointer"
+                      className="w-full bg-well border border-line rounded-2xl px-6 py-4 outline-none focus:border-primary/40 font-semibold text-xs appearance-none text-foreground cursor-pointer"
                     >
-                      <option value="active" className="bg-[#1E293B]">Active</option>
-                      <option value="inactive" className="bg-[#1E293B]">Inactive</option>
+                      <option value="active" className="bg-card">Active</option>
+                      <option value="inactive" className="bg-card">Inactive</option>
                     </select>
                   </div>
                 </div>
 
                 {/* Content Type Selector */}
                 <div className="space-y-4 pt-2">
-                  <div className="flex items-center justify-between border-b border-white/5 pb-2">
-                    <span className="text-[9px] font-black text-muted uppercase tracking-widest ml-1">Composition Type</span>
+                  <div className="flex items-center justify-between border-b border-line pb-2">
+                    <span className="text-xs font-semibold text-muted ml-1">Composition Type</span>
                     <div className="flex gap-4">
                       <button
                         type="button"
                         onClick={() => setNewSticker(prev => ({ ...prev, isEmoji: false, content: '' }))}
                         className={cn(
-                          "text-[9px] font-black uppercase tracking-widest cursor-pointer",
+                          "text-xs font-semibold cursor-pointer",
                           !newSticker.isEmoji ? "text-primary border-b-2 border-primary pb-1" : "text-muted hover:text-foreground"
                         )}
                       >
@@ -519,7 +519,7 @@ export const Stickers: React.FC = () => {
                         type="button"
                         onClick={() => setNewSticker(prev => ({ ...prev, isEmoji: true, content: '' }))}
                         className={cn(
-                          "text-[9px] font-black uppercase tracking-widest cursor-pointer",
+                          "text-xs font-semibold cursor-pointer",
                           newSticker.isEmoji ? "text-primary border-b-2 border-primary pb-1" : "text-muted hover:text-foreground"
                         )}
                       >
@@ -530,25 +530,25 @@ export const Stickers: React.FC = () => {
 
                   {newSticker.isEmoji ? (
                     <div className="space-y-2 animate-in fade-in duration-300">
-                      <label className="text-[9px] font-black text-muted uppercase tracking-widest ml-1">Emoji Character</label>
+                      <label className="text-xs font-semibold text-muted ml-1">Emoji Character</label>
                       <input 
                         required
                         maxLength={2}
                         value={newSticker.content}
                         onChange={e => setNewSticker({...newSticker, content: e.target.value})}
-                        className="w-full bg-black/20 border border-white/5 rounded-2xl px-6 py-4 outline-none focus:border-primary/40 text-center text-3xl text-foreground"
+                        className="w-full bg-well border border-line rounded-2xl px-6 py-4 outline-none focus:border-primary/40 text-center text-3xl text-foreground"
                         placeholder="😊"
                       />
                     </div>
                   ) : (
                     <div className="space-y-2 animate-in fade-in duration-300">
-                      <label className="text-[9px] font-black text-muted uppercase tracking-widest ml-1">PNG (Transparant) / SVG File</label>
+                      <label className="text-xs font-semibold text-muted ml-1">PNG (Transparant) / SVG File</label>
                       <div 
                         onClick={() => fileInputRef.current?.click()}
                         onDragOver={handleDragOver}
                         onDrop={handleDrop}
                         className={cn(
-                          "w-full h-44 bg-black/30 border-2 border-dashed border-white/10 hover:border-primary/40 rounded-3xl flex flex-col items-center justify-center gap-3 cursor-pointer transition-all group overflow-hidden relative",
+                          "w-full h-44 bg-well border-2 border-dashed border-line hover:border-primary/40 rounded-3xl flex flex-col items-center justify-center gap-3 cursor-pointer transition-all group overflow-hidden relative",
                           newSticker.content && "border-primary/30"
                         )}
                       >
@@ -556,16 +556,16 @@ export const Stickers: React.FC = () => {
                           <>
                             <div className="absolute inset-0 opacity-[0.05]" style={{ backgroundImage: 'radial-gradient(circle at 1px 1px, white 1px, transparent 0)', backgroundSize: '8px 8px' }} />
                             <img src={newSticker.content} alt="Asset Visual" className="w-full h-full object-contain p-6 relative z-10" />
-                            <div className="absolute inset-x-0 bottom-0 bg-primary/95 py-2 text-center z-20">
-                              <span className="text-[8px] font-black uppercase tracking-[0.3em] text-[#10172A]">Replace File</span>
+                            <div className="absolute inset-x-0 bottom-0 bg-sky/95 py-2 text-center z-20">
+                              <span className="text-xs font-semibold text-primary-foreground">Replace File</span>
                             </div>
                           </>
                         ) : (
                           <>
                             <Upload className="w-8 h-8 text-muted group-hover:text-primary transition-all group-hover:scale-110" />
                             <div className="text-center">
-                              <p className="text-[8px] font-black text-muted uppercase tracking-widest">Drop transparent PNG or SVG</p>
-                              <p className="text-[7px] text-muted/50 mt-1 uppercase tracking-tight">Maximum 2MB</p>
+                              <p className="text-xs font-semibold text-muted">Drop transparent PNG or SVG</p>
+                              <p className="text-[10px] text-muted mt-1 tracking-tight">Maximum 2MB</p>
                             </div>
                           </>
                         )}

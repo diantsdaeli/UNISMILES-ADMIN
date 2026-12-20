@@ -141,21 +141,21 @@ export const RemoveBgModal: React.FC<RemoveBgModalProps> = ({
   if (!isOpen || !file) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-navy/65 backdrop-blur-md animate-in fade-in duration-200">
       <motion.div
         initial={{ opacity: 0, scale: 0.95 }}
         animate={{ opacity: 1, scale: 1 }}
         exit={{ opacity: 0, scale: 0.95 }}
-        className="w-full max-w-2xl bg-[#1E293B] border border-white/10 rounded-3xl shadow-2xl overflow-hidden flex flex-col"
+        className="w-full max-w-2xl bg-card border border-line rounded-3xl shadow-soft overflow-hidden flex flex-col"
       >
         {/* Header Modal */}
-        <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between bg-black/20">
+        <div className="px-6 py-4 border-b border-line flex items-center justify-between bg-well">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-primary/20 text-primary flex items-center justify-center">
+            <div className="w-9 h-9 rounded-xl bg-sky/20 text-primary flex items-center justify-center">
               <Sparkles className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-display font-black text-foreground">
+              <h2 className="text-base font-display font-semibold text-foreground">
                 Pembersihan Background Lokal (PNG Sticker)
               </h2>
               <p className="text-xs text-muted">
@@ -167,7 +167,7 @@ export const RemoveBgModal: React.FC<RemoveBgModalProps> = ({
             type="button"
             onClick={onClose}
             disabled={isSubmitting}
-            className="p-2 rounded-xl text-muted hover:text-foreground hover:bg-white/5 transition-all cursor-pointer"
+            className="p-2 rounded-xl text-muted hover:text-foreground hover:bg-baby/50 transition-all cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -176,12 +176,12 @@ export const RemoveBgModal: React.FC<RemoveBgModalProps> = ({
         {/* Content Body */}
         <div className="p-6 space-y-5 overflow-y-auto max-h-[75vh] custom-scrollbar">
           {error ? (
-            <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 flex items-start gap-3 text-rose-300">
-              <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-rose-400" />
+            <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 flex items-start gap-3 text-red-700">
+              <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-red-700" />
               <div>
                 <p className="text-sm font-bold">Validasi Berkas Gagal</p>
-                <p className="text-xs text-rose-300/90 mt-1">{error}</p>
-                <p className="text-[11px] text-muted mt-2">
+                <p className="text-xs text-red-700 mt-1">{error}</p>
+                <p className="text-xs text-muted mt-2">
                   Pastikan berkas adalah PNG asli dengan header yang valid dan ukuran tidak melebihi 15MB.
                 </p>
               </div>
@@ -196,45 +196,45 @@ export const RemoveBgModal: React.FC<RemoveBgModalProps> = ({
             <>
               {/* Status Banner */}
               {hasOriginalAlpha ? (
-                <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center gap-2.5 text-emerald-300">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center gap-2.5 text-emerald-700">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 flex-shrink-0" />
                   <p className="text-xs font-semibold">
                     PNG ini <strong>sudah memiliki transparansi asli (alpha channel)</strong>. Transparansi dipertahankan 100% tanpa pemotongan ulang.
                   </p>
                 </div>
               ) : bgResult?.isComplexBackground ? (
-                <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-3 text-amber-200">
-                  <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-3 text-amber-800">
+                  <AlertCircle className="w-4 h-4 text-amber-800 flex-shrink-0 mt-0.5" />
                   <div className="text-xs space-y-1">
-                    <p className="font-bold text-amber-300">
+                    <p className="font-bold text-amber-800">
                       Latar Belakang Kompleks / Gradasi Terdeteksi
                     </p>
-                    <p className="text-amber-200/90 leading-relaxed">
+                    <p className="text-amber-800 leading-relaxed">
                       Sistem menggunakan algoritma lokal <em>Color Flood-Fill</em> (bukan AI Cloud). Pada latar belakang bercorak, bergradasi, atau pemandangan kompleks, penghapusan latar mungkin tidak 100% sempurna. Anda dapat menaikkan slider toleransi warna di bawah atau menggunakan berkas PNG transparan asli untuk hasil presisi.
                     </p>
                   </div>
                 </div>
               ) : (
-                <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-3 text-emerald-300">
+                <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-3 text-emerald-700">
                   <div className="flex items-center gap-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                    <CheckCircle2 className="w-4 h-4 text-emerald-700 flex-shrink-0" />
                     <p className="text-xs font-semibold">
                       Latar belakang polos terdeteksi & berhasil dibersihkan dengan algoritma flood-fill lokal.
                     </p>
                   </div>
                   {/* View Mode Toggle */}
-                  <div className="flex items-center gap-1 bg-black/40 p-1 rounded-xl border border-white/10 text-[10px] font-bold">
+                  <div className="flex items-center gap-1 bg-well p-1 rounded-xl border border-line text-xs font-bold">
                     <button
                       type="button"
                       onClick={() => setViewMode('side-by-side')}
-                      className={`px-2 py-0.5 rounded-lg transition-all ${viewMode === 'side-by-side' ? 'bg-primary text-black' : 'text-muted hover:text-white'}`}
+                      className={`px-2 py-0.5 rounded-lg transition-all ${viewMode === 'side-by-side' ? 'bg-primary text-primary-foreground' : 'text-muted hover:text-foreground'}`}
                     >
                       Bandingkan
                     </button>
                     <button
                       type="button"
                       onClick={() => setViewMode('after')}
-                      className={`px-2 py-0.5 rounded-lg transition-all ${viewMode === 'after' ? 'bg-primary text-black' : 'text-muted hover:text-white'}`}
+                      className={`px-2 py-0.5 rounded-lg transition-all ${viewMode === 'after' ? 'bg-primary text-primary-foreground' : 'text-muted hover:text-foreground'}`}
                     >
                       Transparan
                     </button>
@@ -247,8 +247,8 @@ export const RemoveBgModal: React.FC<RemoveBgModalProps> = ({
                 {/* Before (Original) */}
                 {(viewMode === 'side-by-side' || viewMode === 'before') && (
                   <div className="space-y-1.5">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-muted">Original PNG</span>
-                    <div className="h-56 rounded-2xl bg-black/60 border border-white/10 flex items-center justify-center p-3 overflow-hidden">
+                    <span className="text-xs font-semibold text-muted">Original PNG</span>
+                    <div className="h-56 rounded-2xl bg-navy/65 border border-line flex items-center justify-center p-3 overflow-hidden">
                       <img
                         src={originalDataUrl}
                         alt="Original"
@@ -261,21 +261,21 @@ export const RemoveBgModal: React.FC<RemoveBgModalProps> = ({
                 {/* After (Transparent Result) */}
                 {(viewMode === 'side-by-side' || viewMode === 'after') && (
                   <div className={`space-y-1.5 ${viewMode === 'after' ? 'sm:col-span-2' : ''}`}>
-                    <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400">
+                    <span className="text-xs font-semibold text-emerald-700">
                       Hasil Stiker Transparan
                     </span>
                     <div
                       className="h-56 rounded-2xl border border-emerald-500/30 flex items-center justify-center p-3 overflow-hidden relative"
                       style={{
                         backgroundImage: `
-                          linear-gradient(45deg, #182234 25%, transparent 25%), 
-                          linear-gradient(-45deg, #182234 25%, transparent 25%), 
-                          linear-gradient(45deg, transparent 75%, #182234 75%), 
-                          linear-gradient(-45deg, transparent 75%, #182234 75%)
+                          linear-gradient(45deg, var(--color-line) 25%, transparent 25%), 
+                          linear-gradient(-45deg, var(--color-line) 25%, transparent 25%), 
+                          linear-gradient(45deg, transparent 75%, var(--color-line) 75%), 
+                          linear-gradient(-45deg, transparent 75%, var(--color-line) 75%)
                         `,
                         backgroundSize: '16px 16px',
                         backgroundPosition: '0 0, 0 8px, 8px -8px, -8px 0px',
-                        backgroundColor: '#0F172A',
+                        backgroundColor: 'var(--color-card)',
                       }}
                     >
                       <img
@@ -290,7 +290,7 @@ export const RemoveBgModal: React.FC<RemoveBgModalProps> = ({
 
               {/* Controls Penyesuaian Toleransi (Hanya jika background di-remove) */}
               {!hasOriginalAlpha && (
-                <div className="p-4 rounded-2xl bg-black/40 border border-white/5 space-y-3">
+                <div className="p-4 rounded-2xl bg-well border border-line space-y-3">
                   <div className="flex items-center justify-between text-xs font-bold text-foreground">
                     <span className="flex items-center gap-1.5">
                       <Sliders className="w-3.5 h-3.5 text-primary" />
@@ -299,7 +299,7 @@ export const RemoveBgModal: React.FC<RemoveBgModalProps> = ({
                     <button
                       type="button"
                       onClick={handleReprocess}
-                      className="px-2.5 py-1 text-[10px] font-bold bg-white/10 hover:bg-white/20 text-white rounded-lg transition-all cursor-pointer"
+                      className="px-2.5 py-1 text-xs font-bold bg-baby/60 hover:bg-baby/50 text-foreground rounded-lg transition-all cursor-pointer"
                     >
                       Terapkan Ulang
                     </button>
@@ -312,7 +312,7 @@ export const RemoveBgModal: React.FC<RemoveBgModalProps> = ({
                     onChange={e => setTolerance(Number(e.target.value))}
                     className="w-full accent-primary cursor-pointer"
                   />
-                  <p className="text-[10px] text-muted">
+                  <p className="text-xs text-muted">
                     Geser ke kanan jika sisa background di sekitar stiker masih terlihat.
                   </p>
                 </div>
@@ -326,7 +326,7 @@ export const RemoveBgModal: React.FC<RemoveBgModalProps> = ({
                   value={assetName}
                   onChange={e => setAssetName(e.target.value)}
                   placeholder="Misal: Cute Strawberry Deco"
-                  className="w-full px-4 py-2.5 bg-black/40 border border-white/10 rounded-xl text-sm text-foreground outline-none focus:border-primary/50 transition-all font-medium"
+                  className="w-full px-4 py-2.5 bg-well border border-line rounded-xl text-sm text-foreground outline-none focus:border-primary/50 transition-all font-medium"
                 />
               </div>
             </>
@@ -334,12 +334,12 @@ export const RemoveBgModal: React.FC<RemoveBgModalProps> = ({
         </div>
 
         {/* Footer Actions */}
-        <div className="px-6 py-4 border-t border-white/10 flex items-center justify-end gap-3 bg-black/20">
+        <div className="px-6 py-4 border-t border-line flex items-center justify-end gap-3 bg-well">
           <button
             type="button"
             onClick={onClose}
             disabled={isSubmitting}
-            className="px-4 py-2.5 rounded-xl text-xs font-bold text-muted hover:text-foreground hover:bg-white/5 transition-all cursor-pointer"
+            className="px-4 py-2.5 rounded-xl text-xs font-bold text-muted hover:text-foreground hover:bg-baby/50 transition-all cursor-pointer"
           >
             Batal
           </button>
@@ -349,7 +349,7 @@ export const RemoveBgModal: React.FC<RemoveBgModalProps> = ({
               type="button"
               disabled={isSubmitting || loading}
               onClick={handleConfirmSave}
-              className="px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-hover text-black font-extrabold text-xs flex items-center gap-2 transition-all shadow-lg shadow-primary/20 cursor-pointer disabled:opacity-50"
+              className="px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-hover text-primary-foreground font-semibold text-xs flex items-center gap-2 transition-all shadow-soft shadow-primary/20 cursor-pointer disabled:opacity-50"
             >
               {isSubmitting ? (
                 <>

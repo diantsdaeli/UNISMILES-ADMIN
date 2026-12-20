@@ -656,17 +656,17 @@ console.log('--- SECTION 26: Sidebar Restructuring Verification ---');
   testAssert(!sidebarContent.includes("path: '/transactions'"), 'Sidebar menuItems does NOT contain path: /transactions');
   testAssert(!sidebarContent.includes("Receipt"), 'Receipt icon is not imported or used for transactions menu');
 
-  // Verify standard 9 menu items are preserved
+  // Verify standard 8 menu items are preserved
   testAssert(sidebarContent.includes("id: 'dashboard'"), 'Sidebar preserves Dashboard');
   testAssert(sidebarContent.includes("id: 'templates'"), 'Sidebar preserves Templates');
   testAssert(sidebarContent.includes("id: 'sessions'"), 'Sidebar preserves Sessions');
   testAssert(sidebarContent.includes("id: 'ai-gen'"), 'Sidebar preserves AI Content');
-  testAssert(sidebarContent.includes("id: 'storyboard'"), 'Sidebar preserves Storyboard');
+  testAssert(!sidebarContent.includes("id: 'storyboard'"), 'Storyboard dikeluarkan dari menu karena fungsinya sama dengan editor frame');
   testAssert(sidebarContent.includes("id: 'kiosks'"), 'Sidebar preserves Kiosks');
   testAssert(sidebarContent.includes("id: 'analytics'"), 'Sidebar preserves Analytics');
   testAssert(sidebarContent.includes("id: 'users'"), 'Sidebar preserves Users');
   testAssert(sidebarContent.includes("id: 'settings'"), 'Sidebar preserves Settings');
-  console.log('[PASS] Sidebar does not contain Transactions menu and preserves original 9 menus');
+  console.log('[PASS] Sidebar does not contain Transactions menu and preserves 8 menus');
 }
 
 // ─── 27. Invariant 2: Route /transactions is NOT Active in App.tsx ───────────
@@ -739,7 +739,7 @@ console.log('--- SECTION 29: Financial Analytics Integration ---');
   testAssert(analyticsContent.includes('Refund & Chargeback Volume'), 'Displays Refund Volume KPI');
 
   // Period filtering
-  testAssert(analyticsContent.includes("periodFilter, setPeriodFilter] = useState<'all' | 'today' | 'month'>"), 'Supports period filtering');
+  testAssert(analyticsContent.includes("periodFilter, setPeriodFilter] = useState<'all' | 'today' | 'week' | 'month'>"), 'Supports period filtering');
 
   // Revenue breakdowns
   testAssert(analyticsContent.includes('Pendapatan Per Kiosk'), 'Includes Kiosk revenue breakdown');

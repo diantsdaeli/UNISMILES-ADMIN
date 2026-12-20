@@ -123,9 +123,10 @@ export function resolvePrinterProfile(
 }
 
 /**
- * Kotak cetak label Polaroid SNS 54 x 67 mm yang terukur di kertas fisik.
+ * Kotak cetak label Polaroid SNS 54 x 67 mm. Harus sama dengan LABEL_FRAME_BOX_PX
+ * di photobooth dan LABEL_PRESETS di backend.
  */
-export const MEASURED_FRAME: Margin = { topPx: 71, rightPx: 83, leftPx: 0, bottomPx: 165 };
+export const MEASURED_FRAME: Margin = { topPx: 70, rightPx: 83, leftPx: 0, bottomPx: 148 };
 
 export type PaperKind = 'plain' | 'framed' | 'twoColor';
 
@@ -147,7 +148,7 @@ export const PAPER_CATALOG: readonly PaperOption[] = [
     widthMm: 54,
     heightMm: 67,
     kind: 'framed',
-    note: 'Kotak aman sementara: 555 × 555 px di x=0 y=71; angka ini terkunci sesuai preset terukur di kertas.',
+    note: 'Kotak cetak 555 × 573 px di x=0 y=70; angka ini terkunci sesuai preset terukur di kertas.',
   },
   {
     value: customSize(54, 67),
@@ -518,15 +519,12 @@ export function applyAdjust(
   const kb = brightness / 100;
   const kc = contrast / 100;
   const ks = saturation / 100;
-  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-  const out: number[] = [];
-  for (const c of [r, g, b]) {
-    let v = c * kb;
-    v = (v - 128) * kc + 128;
-    v = lum + (v - lum) * ks;
-    out.push(Math.max(0, Math.min(255, Math.round(v))));
-  }
-  return [out[0], out[1], out[2]];
+  // Urutan, titik tengah, dan bobotnya mengikuti filter CSS yang dipakai photobooth.
+  const limit = (v: number) => Math.max(0, Math.min(255, v));
+  const [cr, cg, cb] = [r, g, b].map(c => limit((limit(c * kb) - 127.5) * kc + 127.5));
+  const lum = 0.213 * cr + 0.715 * cg + 0.072 * cb;
+  const finish = (c: number) => Math.round(limit(lum + (c - lum) * ks));
+  return [finish(cr), finish(cg), finish(cb)];
 }
 
 export function effectiveSourceDpi(

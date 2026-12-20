@@ -28,8 +28,8 @@ export const GradientStopEditor: React.FC<GradientStopEditorProps> = ({ stops, o
   return (
     <div className="space-y-3">
       {stops.map((stop, i) => (
-        <div key={i} className="flex items-center gap-3 bg-black/30 p-2.5 rounded-xl border border-white/5">
-          <label className="flex-shrink-0 cursor-pointer relative w-7 h-7 rounded-lg border border-white/20 overflow-hidden shadow-inner hover:scale-105 transition-transform">
+        <div key={i} className="flex items-center gap-3 bg-well p-2.5 rounded-xl border border-line">
+          <label className="flex-shrink-0 cursor-pointer relative w-7 h-7 rounded-lg border border-line overflow-hidden shadow-inner hover:scale-105 transition-transform">
             <span className="absolute inset-0" style={{ background: stop.color }} />
             <input
               type="color"
@@ -39,7 +39,7 @@ export const GradientStopEditor: React.FC<GradientStopEditorProps> = ({ stops, o
             />
           </label>
           <div className="flex-1 min-w-0 space-y-1">
-            <div className="flex justify-between items-center text-[9px] font-mono text-muted">
+            <div className="flex justify-between items-center text-xs font-mono text-muted">
               <span>Color {i + 1}</span>
               <span>{stop.position}%</span>
             </div>
@@ -49,14 +49,14 @@ export const GradientStopEditor: React.FC<GradientStopEditorProps> = ({ stops, o
               max={100}
               value={stop.position}
               onChange={e => updateStop(i, 'position', Number(e.target.value))}
-              className="w-full h-1.5 rounded-full accent-emerald-400 bg-white/10 cursor-pointer"
+              className="w-full h-1.5 rounded-full accent-emerald-400 bg-baby/60 cursor-pointer"
             />
           </div>
           <button
             type="button"
             onClick={() => removeStop(i)}
             disabled={stops.length <= 2}
-            className="p-1.5 text-muted hover:text-red-400 disabled:opacity-20 transition-colors rounded-lg hover:bg-white/5"
+            className="p-1.5 text-muted hover:text-red-700 disabled:opacity-20 transition-colors rounded-lg hover:bg-baby/50"
             title={stops.length <= 2 ? 'Minimal 2 stop warna' : 'Hapus stop'}
           >
             <X className="w-3.5 h-3.5" />
@@ -67,7 +67,7 @@ export const GradientStopEditor: React.FC<GradientStopEditorProps> = ({ stops, o
       <button
         type="button"
         onClick={addStop}
-        className="w-full py-2 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 rounded-xl text-[9px] font-black uppercase tracking-widest transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+        className="w-full py-2 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 border border-emerald-500/20 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-1.5 cursor-pointer"
       >
         <Plus className="w-3 h-3" /> Tambah Stop Warna
       </button>

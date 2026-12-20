@@ -1,628 +1,494 @@
-import React, { useState } from 'react';
-import { 
-  Monitor, 
-  RefreshCcw, 
-  Settings, 
-  MapPin, 
-  Plus, 
-  CheckCircle2, 
-  X, 
-  Trash2,
-  Key,
-  Wrench,
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Camera,
   Clock,
-  ShieldCheck,
-  AlertCircle
+  HardDrive,
+  Key,
+  MapPin,
+  Monitor,
+  Plus,
+  Printer,
+  StickyNote,
+  RefreshCcw,
+  Search,
+  Settings,
+  Trash2,
+  Wrench,
+  X,
 } from 'lucide-react';
-import { cn } from '../lib/utils';
-import { motion, AnimatePresence } from 'motion/react';
-import { useKiosks, Kiosk } from '../KioskContext';
 import { toast } from 'sonner';
+import { cn } from '../lib/utils';
+import { useKiosks, Kiosk } from '../KioskContext';
 import { KioskConfigPage } from './KioskConfigPage';
 import { useAuth } from '../components/AuthProvider';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { DeviceCredentialModal } from '../components/DeviceCredentialModal';
 import { DeleteKioskConfirmModal } from '../components/DeleteKioskConfirmModal';
-import { 
-  formatLastHeartbeat, 
-  normalizeKioskTelemetry, 
-  filterKiosksByRole, 
+import {
+  filterKiosksByRole,
+  formatLastHeartbeat,
+  getKioskAlerts,
+  normalizeKioskTelemetry,
   validateKioskRegistration,
-  generateSimulatedDeviceToken,
-  getKioskCredentials
 } from '../lib/kioskService';
+import { describePaperForecast } from '../lib/agentService';
+import { useAgent } from '../AgentContext';
+
+const STATUS: Record<Kiosk['status'], { label: string; dot: string; badge: string }> = {
+  online: { label: 'Online', dot: 'bg-emerald-600', badge: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/25' },
+  idle: { label: 'Idle', dot: 'bg-amber-500', badge: 'bg-amber-500/10 text-amber-800 border-amber-500/25' },
+  offline: { label: 'Offline', dot: 'bg-red-400', badge: 'bg-red-500/10 text-red-700 border-red-500/25' },
+  restarting: { label: 'Restart', dot: 'bg-sky-400', badge: 'bg-sky-500/10 text-primary border-sky-500/25' },
+  unknown: { label: 'Belum terhubung', dot: 'bg-slate-400', badge: 'bg-well text-foreground border-line' },
+};
+
+type StatusFilter = 'all' | 'online' | 'trouble' | 'maintenance';
+
+const fieldClass =
+  'w-full bg-well border border-line rounded-xl px-4 py-2.5 text-sm text-foreground outline-none focus:border-primary/60 placeholder:text-muted';
+
+const EMPTY_FORM = { id: '', name: '', location: '', base_price: '' };
+
+const Meter: React.FC<{ icon: React.ElementType; label: string; value: number | null; warn: boolean }> = ({
+  icon: Icon, label, value, warn,
+}) => (
+  <div>
+    <div className="flex items-center justify-between text-xs">
+      <span className="flex items-center gap-1.5 text-muted"><Icon className="w-3.5 h-3.5" />{label}</span>
+      <span className={cn('font-semibold tabular-nums', value === null ? 'text-muted' : warn ? 'text-red-700' : 'text-foreground')}>
+        {value === null ? '–' : `${value}%`}
+      </span>
+    </div>
+    <div className="h-1.5 mt-1.5 rounded-full bg-baby/60 overflow-hidden">
+      <div className={cn('h-full rounded-full', warn ? 'bg-red-400' : 'bg-primary')} style={{ width: `${value ?? 0}%` }} />
+    </div>
+  </div>
+);
+
+/** Status yang dikirim photobooth lewat /kiosk/printer-status. */
+const PRINTER_STATUS: Record<string, { label: string; tone: string }> = {
+  READY: { label: 'siap', tone: 'text-emerald-700' },
+  ERROR: { label: 'bermasalah', tone: 'text-red-700' },
+  OFFLINE: { label: 'terputus', tone: 'text-red-700' },
+};
 
 export const KioskManager: React.FC = () => {
+  const { overview: agentOverview } = useAgent();
   const { user, role, isSuperAdmin } = useAuth();
-  const { kiosks, addKiosk, updateKiosk, restartKiosk, deleteKiosk, regenerateKey, refreshKiosks } = useKiosks();
-  const [isAdding, setIsAdding] = useState(false);
-  const [isRegistering, setIsRegistering] = useState(false);
+  const {
+    kiosks, addKiosk, updateKiosk, restartKiosk, deleteKiosk, regenerateKey, getCredentials,
+    refreshKiosks, loading, isLive, error,
+  } = useKiosks();
 
-  // Form State
-  const [newKiosk, setNewKiosk] = useState({ id: '', name: '', location: '', base_price: '35000' });
+  const [formOpen, setFormOpen] = useState(false);
+  const [form, setForm] = useState(EMPTY_FORM);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [configId, setConfigId] = useState<string | null>(null);
+  const [restartTarget, setRestartTarget] = useState<Kiosk | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Kiosk | null>(null);
+  const [credential, setCredential] = useState<{ kiosk: Kiosk; credentials: ReturnType<typeof getCredentials> } | null>(null);
 
-  // Full Page Config state
-  const [isConfigView, setIsConfigView] = useState(false);
-  const [selectedKiosk, setSelectedKiosk] = useState<Kiosk | null>(null);
+  // Super Admin melihat semua kiosk, Admin Mitra hanya miliknya.
+  const ownKiosks = useMemo(() => filterKiosksByRole(kiosks, user), [kiosks, user]);
+  const canRestart = isSuperAdmin || role === 'admin' || role === 'Super Admin';
 
-  // Device Credential Modal state
-  const [credentialModal, setCredentialModal] = useState<{
-    isOpen: boolean;
-    kiosk: Kiosk | null;
-    credentials: { deviceId: string; deviceToken: string } | null;
-  }>({
-    isOpen: false,
-    kiosk: null,
-    credentials: null,
-  });
+  const brokenPrinters = useMemo(
+    () => new Set(agentOverview?.devices.filter(d => ['ERROR', 'OFFLINE'].includes(d.printer?.status ?? '')).map(d => d.kiosk_id)),
+    [agentOverview]
+  );
+  const groups = useMemo(() => ({
+    all: ownKiosks,
+    online: ownKiosks.filter(k => k.status === 'online'),
+    trouble: ownKiosks.filter(k => k.status === 'offline' || getKioskAlerts(k).length > 0 || brokenPrinters.has(k.id)),
+    maintenance: ownKiosks.filter(k => k.config?.maintenanceMode),
+  }), [ownKiosks, brokenPrinters]);
 
-  // Delete Confirmation Modal state
-  const [deleteModal, setDeleteModal] = useState<{
-    isOpen: boolean;
-    kiosk: Kiosk | null;
-  }>({
-    isOpen: false,
-    kiosk: null,
-  });
+  const query = search.trim().toLowerCase();
+  const visible = groups[statusFilter].filter(
+    k => !query || [k.name, k.id, k.location].some(v => (v || '').toLowerCase().includes(query))
+  );
 
-  // Filter Kiosks berbasis peran RBAC: Super Admin melihat semua, Admin Mitra hanya miliknya
-  const displayedKiosks = filterKiosksByRole(kiosks, user);
+  const setField = (field: keyof typeof EMPTY_FORM, value: string) => {
+    setForm(prev => ({ ...prev, [field]: value }));
+    setFormErrors(prev => ({ ...prev, [field]: '' }));
+  };
 
-  const canManage = isSuperAdmin || role === 'admin' || role === 'Super Admin';
+  const closeForm = () => {
+    setFormOpen(false);
+    setForm(EMPTY_FORM);
+    setFormErrors({});
+  };
 
-  const handleConfirmRegistration = async () => {
-    const validation = validateKioskRegistration(newKiosk);
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const validation = validateKioskRegistration(form);
     if (!validation.isValid) {
       setFormErrors(validation.errors);
-      const firstError = Object.values(validation.errors)[0];
-      toast.error(firstError || "Mohon periksa data input pendaftaran");
       return;
     }
-
-    setFormErrors({});
-    setIsRegistering(true);
-
+    setSaving(true);
     try {
-      const result = await addKiosk(newKiosk, user?.id);
-
-      setIsRegistering(false);
-      setIsAdding(false);
-      setNewKiosk({ id: '', name: '', location: '', base_price: '35000' });
-
-      toast.success("Kiosk berhasil didaftarkan (Simulasi Aman)", {
-        icon: <CheckCircle2 className="w-5 h-5 text-green-400" />,
-        duration: 4000,
-        position: 'top-center',
-      });
-
-      // Tampilkan modal kredensial segera pasca pendaftaran
-      setCredentialModal({
-        isOpen: true,
-        kiosk: result.kiosk,
-        credentials: result.credentials,
-      });
-    } catch (error: any) {
-      console.error("Registration error:", error);
-      setIsRegistering(false);
-      toast.error(error.message || "Gagal mendaftarkan kiosk");
+      const result = await addKiosk(form, user?.id);
+      closeForm();
+      toast.success(`Kiosk "${result.kiosk.name}" terdaftar.`);
+      setCredential({ kiosk: result.kiosk, credentials: result.credentials });
+    } catch (err: any) {
+      toast.error(err?.message || 'Gagal mendaftarkan kiosk.');
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleRestart = async (id: string, name: string) => {
+  const runOnKiosk = async (kiosk: Kiosk, action: () => Promise<void>, success: string) => {
+    setBusyId(kiosk.id);
     try {
-      toast.loading(`Memulai sekuens restart ${name}...`, { id: `restart-${id}` });
-      await restartKiosk(id);
-      toast.success(`Kiosk ${name} berhasil di-restart dari jarak jauh (Simulasi).`, { id: `restart-${id}` });
-    } catch (error) {
-      console.error("Restart failed", error);
-      toast.error("Restart failed", { id: `restart-${id}` });
+      await action();
+      toast.success(success);
+    } catch (err: any) {
+      toast.error(err?.message || 'Perintah gagal dijalankan.');
+    } finally {
+      setBusyId(null);
     }
   };
 
-  const handleToggleMaintenance = async (kiosk: Kiosk) => {
-    const currentMode = Boolean(kiosk.config?.maintenanceMode);
-    const newMode = !currentMode;
-    await updateKiosk(kiosk.id, {
-      config: {
-        ...(kiosk.config || {}),
-        maintenanceMode: newMode,
-      }
-    });
-
-    if (newMode) {
-      toast.warning(`Mode Perawatan ${kiosk.name} DIAKTIFKAN (Simulasi)`, {
-        icon: <Wrench className="w-4 h-4 text-amber-400" />
-      });
-    } else {
-      toast.success(`Mode Perawatan ${kiosk.name} DINONAKTIFKAN (Simulasi)`);
-    }
-  };
-
-  const handleViewCredentials = (kiosk: Kiosk) => {
-    // Validasi otorisasi: cegah operator membuka kredensial kiosk milik orang lain
-    const isOwnerOrSuper = isSuperAdmin || role === 'admin' || role === 'Super Admin' || (user?.id && String(kiosk.user_id) === String(user.id));
-    if (!isOwnerOrSuper) {
-      toast.error("Akses Ditolak: Anda tidak memiliki wewenang melihat kredensial kiosk ini");
-      return;
-    }
-
-    // Ambil kredensial aman atau null jika tidak tersedia / belum diterbitkan
-    const creds = getKioskCredentials(kiosk);
-    setCredentialModal({
-      isOpen: true,
+  const toggleMaintenance = (kiosk: Kiosk) => {
+    const next = !kiosk.config?.maintenanceMode;
+    return runOnKiosk(
       kiosk,
-      credentials: creds,
-    });
+      () => updateKiosk(kiosk.id, { config: { ...(kiosk.config || {}), maintenanceMode: next } }),
+      next ? `${kiosk.name} masuk mode perawatan.` : `${kiosk.name} kembali melayani.`
+    );
   };
 
-  const handleRegenerateKeyFromModal = async () => {
-    if (!credentialModal.kiosk) return;
-    const newCreds = await regenerateKey(credentialModal.kiosk.id);
-    setCredentialModal(prev => ({
-      ...prev,
-      credentials: newCreds,
-    }));
-  };
+  const configKiosk = configId ? ownKiosks.find(k => k.id === configId) : null;
+  if (configKiosk) {
+    return (
+      <KioskConfigPage
+        key={configKiosk.id}
+        kiosk={configKiosk}
+        onBack={() => { setConfigId(null); refreshKiosks(); }}
+        onUpdate={updateKiosk}
+      />
+    );
+  }
 
-  const handleDeleteClick = (kiosk: Kiosk) => {
-    setDeleteModal({
-      isOpen: true,
-      kiosk,
-    });
-  };
-
-  const handleConfirmDelete = async (kioskId: string) => {
-    if (!deleteModal.kiosk) return;
-    await deleteKiosk(kioskId, deleteModal.kiosk.name);
-  };
-
-  const handleOpenConfig = (kiosk: Kiosk) => {
-    setSelectedKiosk(kiosk);
-    setIsConfigView(true);
-  };
-
-  const currentSelectedKiosk = selectedKiosk ? kiosks.find(k => k.id === selectedKiosk.id) : null;
+  const FILTERS: { id: StatusFilter; label: string }[] = [
+    { id: 'all', label: 'Semua' },
+    { id: 'online', label: 'Online' },
+    { id: 'trouble', label: 'Perlu dicek' },
+    { id: 'maintenance', label: 'Perawatan' },
+  ];
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-500">
-      <AnimatePresence mode="wait">
-        {isConfigView && currentSelectedKiosk ? (
-          <motion.div
-            key="config-view"
-            initial={{ opacity: 0, x: 20 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: -20 }}
+    <div className="space-y-6 pb-16">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-4xl leading-tight text-primary">Kiosks</h1>
+          <p className="text-sm text-muted mt-1">
+            {ownKiosks.length} kiosk, {groups.online.length} online
+            {groups.trouble.length > 0 && <span className="text-red-700">, {groups.trouble.length} perlu dicek</span>}
+            {!isLive && <span className="ml-2 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 text-xs">Data contoh</span>}
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <button
+            onClick={refreshKiosks}
+            disabled={loading}
+            className="p-2.5 rounded-xl border border-line text-muted hover:text-foreground hover:bg-baby/50 cursor-pointer disabled:opacity-50"
+            title="Muat ulang status"
+            aria-label="Muat ulang status"
           >
-            <KioskConfigPage 
-              kiosk={currentSelectedKiosk} 
-              onBack={() => {
-                setIsConfigView(false);
-                refreshKiosks();
-              }} 
-              onUpdate={updateKiosk}
+            <RefreshCcw className={cn('w-5 h-5', loading && 'animate-spin')} />
+          </button>
+          <button
+            onClick={() => setFormOpen(true)}
+            className="px-5 py-2.5 rounded-xl bg-primary text-primary-foreground text-sm font-bold flex items-center gap-2 hover:brightness-110 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" /> Tambah kiosk
+          </button>
+        </div>
+      </header>
+
+      {error && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-700">
+          <span>Status kiosk gagal diperbarui: {error}</span>
+          <button onClick={refreshKiosks} className="font-semibold hover:underline shrink-0 cursor-pointer">Coba lagi</button>
+        </div>
+      )}
+
+      {ownKiosks.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative w-full sm:w-72">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
+            <input
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              placeholder="Cari nama, ID, atau lokasi"
+              aria-label="Cari kiosk"
+              className={cn(fieldClass, 'pl-10')}
             />
-          </motion.div>
-        ) : (
-          <motion.div
-            key="manager-view"
-            initial={{ opacity: 0, x: -20 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: 20 }}
-            className="space-y-8"
-          >
-            {/* Safe Simulation Status Banner */}
-            <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-2xl flex items-center justify-between gap-4">
-              <div className="flex items-center gap-3 text-xs text-emerald-300">
-                <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0" />
-                <div>
-                  <span className="font-black uppercase tracking-wider text-[10px] text-emerald-400 block">
-                    Modul 4 Safe Simulation Mode Active
-                  </span>
-                  <span className="text-[11px] text-emerald-200/80">
-                    Status telemetri dihitung secara deterministik dari detak jantung terakhir. Kredensial dan aksi manajemen berjalan aman tanpa mutasi server produksi. Filter tampilan antarmuka (RBAC) diterapkan untuk visualisasi operator; isolasi basis data definitif ditegakkan pada backend gateway.
-                  </span>
-                </div>
-              </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {FILTERS.map(f => (
               <button
-                onClick={refreshKiosks}
-                className="px-3 py-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors shrink-0 flex items-center gap-1.5 cursor-pointer"
-                title="Hitung Ulang Status Telemetri"
+                key={f.id}
+                onClick={() => setStatusFilter(f.id)}
+                aria-pressed={statusFilter === f.id}
+                className={cn(
+                  'px-3.5 py-2 rounded-full text-sm cursor-pointer transition-colors',
+                  statusFilter === f.id ? 'bg-primary text-primary-foreground font-semibold' : 'bg-well text-muted hover:text-foreground'
+                )}
               >
-                <RefreshCcw className="w-3.5 h-3.5" />
-                Sinkron Telemetri
+                {f.label} <span className="opacity-70 tabular-nums">{groups[f.id].length}</span>
               </button>
-            </div>
+            ))}
+          </div>
+        </div>
+      )}
 
-            {/* Header */}
-            <header className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
-              <div>
-                <h1 className="text-4xl font-black tracking-tighter uppercase text-foreground">Kiosk Manager</h1>
-                <p className="text-muted mt-1 font-bold text-sm">
-                  Pantau stasiun photobooth remote, kendalikan telemetri perangkat, dan atur kredensial.
-                </p>
-              </div>
-              <div className="flex gap-3">
-                <button 
-                  onClick={() => setIsAdding(true)}
-                  className="px-7 py-3 bg-primary text-[#10172A] rounded-2xl font-black uppercase tracking-widest text-xs shadow-xl shadow-primary/10 transition-all hover:scale-105 active:scale-95 flex items-center gap-2 cursor-pointer"
-                >
-                  <Plus className="w-5 h-5" /> Daftarkan Kiosk Baru
-                </button>
-              </div>
-            </header>
+      {loading && ownKiosks.length === 0 ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-5">
+          {[0, 1].map(i => <div key={i} className="h-72 rounded-3xl bg-card border border-line animate-pulse" />)}
+        </div>
+      ) : visible.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-line py-16 px-6 text-center">
+          <Monitor className="w-10 h-10 text-muted mx-auto" />
+          <p className="mt-4 font-semibold text-foreground">
+            {ownKiosks.length === 0 ? 'Belum ada kiosk' : 'Tidak ada kiosk yang cocok'}
+          </p>
+          <p className="text-sm text-muted mt-1">
+            {ownKiosks.length === 0 ? 'Tambahkan kiosk pertama untuk mulai memantau.' : 'Coba ubah pencarian atau filternya.'}
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-5">
+          {visible.map(kiosk => {
+            const status = STATUS[kiosk.status] ?? STATUS.unknown;
+            const telemetry = normalizeKioskTelemetry(kiosk.health);
+            const alerts = getKioskAlerts(kiosk);
+            const maintenance = Boolean(kiosk.config?.maintenanceMode);
+            const device = agentOverview?.devices.find(row => row.kiosk_id === kiosk.id);
+            const forecast = describePaperForecast(device?.paper_days_left);
+            const printer = PRINTER_STATUS[device?.printer?.status ?? ''];
+            const busy = busyId === kiosk.id;
+            const cameraOk = telemetry.camera === 'GOOD' || telemetry.camera === 'OK';
+            const hasReport = telemetry.storage !== null || telemetry.camera !== null || telemetry.printsRemaining !== null;
 
-            {/* Registration Form Panel */}
-            {isAdding && (
-              <div className="bg-[#1E293B] border border-white/10 p-8 rounded-[2rem] shadow-2xl relative overflow-hidden animate-in zoom-in-95 duration-300 space-y-6">
-                <AnimatePresence>
-                  {isRegistering && (
-                    <motion.div 
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      exit={{ opacity: 0 }}
-                      className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#10172A]/80 backdrop-blur-md"
-                    >
-                      <div className="flex flex-col items-center gap-4">
-                        <div className="w-12 h-12 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />
-                        <p className="text-sm font-black uppercase tracking-widest text-[#F1F5F9]">Mendaftarkan Kiosk...</p>
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-
-                <div className="flex justify-between items-center">
-                  <div>
-                    <h3 className="text-2xl font-black tracking-tight uppercase text-foreground">Daftarkan Kiosk Baru</h3>
-                    <p className="text-xs text-muted font-medium mt-1">
-                      Kredensial Device Token akan dibuat secara otomatis setelah registrasi.
+            return (
+              <article
+                key={kiosk.id}
+                className={cn(
+                  'rounded-3xl border bg-card flex flex-col overflow-hidden transition-colors',
+                  maintenance ? 'border-amber-500/40' : 'border-line hover:border-primary/40'
+                )}
+              >
+                <div className="p-5 flex items-start gap-4">
+                  <div className="w-11 h-16 rounded-lg border-2 border-line bg-baby/60 grid place-items-center shrink-0 relative">
+                    <Monitor className="w-5 h-5 text-foreground/70" />
+                    <span className={cn('absolute -top-1 -right-1 w-3 h-3 rounded-full ring-2 ring-card', status.dot, kiosk.status === 'online' && 'animate-pulse')} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <h2 className="font-bold text-lg leading-tight text-foreground truncate" title={kiosk.name}>{kiosk.name}</h2>
+                      <span className={cn('px-2.5 py-1 rounded-full border text-xs font-medium whitespace-nowrap', status.badge)}>{status.label}</span>
+                    </div>
+                    <p className="text-sm text-muted mt-1 flex items-center gap-1.5 truncate">
+                      <MapPin className="w-3.5 h-3.5 shrink-0" /> {kiosk.location || 'Lokasi belum diisi'}
+                    </p>
+                    <p className="text-xs text-muted mt-1 flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 shrink-0" /> {formatLastHeartbeat(kiosk.lastHeartbeat)}
                     </p>
                   </div>
-                  <button 
-                    onClick={() => {
-                      setIsAdding(false);
-                      setFormErrors({});
-                    }}
-                    className="p-2.5 bg-white/5 hover:bg-white/10 rounded-full transition-colors text-muted hover:text-foreground cursor-pointer"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-                
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  {/* Name */}
-                  <div className="space-y-2">
-                    <label className="text-[10px] font-black text-muted uppercase tracking-[0.2em] ml-1">
-                      Nama Kiosk <span className="text-primary">*</span>
-                    </label>
-                    <input 
-                      placeholder="e.g. Kios-K GIAT"
-                      className={cn(
-                        "w-full bg-black/30 border rounded-2xl px-5 py-3.5 outline-none transition-all text-foreground font-bold text-sm",
-                        formErrors.name ? "border-red-500/80 focus:border-red-500" : "border-white/10 focus:border-primary/50"
-                      )}
-                      value={newKiosk.name}
-                      onChange={e => {
-                        setNewKiosk({...newKiosk, name: e.target.value});
-                        if (formErrors.name) setFormErrors({...formErrors, name: ''});
-                      }}
-                    />
-                    {formErrors.name && (
-                      <p className="text-[10px] text-red-400 font-bold ml-1 flex items-center gap-1">
-                        <AlertCircle className="w-3 h-3" /> {formErrors.name}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Location */}
-                  <div className="space-y-2">
-                    <label className="text-[10px] font-black text-muted uppercase tracking-[0.2em] ml-1">
-                      Lokasi Penempatan
-                    </label>
-                    <input 
-                      placeholder="e.g. Grand Indonesia Mall Lantai 3"
-                      className="w-full bg-black/30 border border-white/10 rounded-2xl px-5 py-3.5 outline-none focus:border-primary/50 transition-all text-foreground font-bold text-sm"
-                      value={newKiosk.location}
-                      onChange={e => setNewKiosk({...newKiosk, location: e.target.value})}
-                    />
-                  </div>
-
-                  {/* Base Price */}
-                  <div className="space-y-2">
-                    <label className="text-[10px] font-black text-muted uppercase tracking-[0.2em] ml-1">
-                      Tarif Dasar Sesi (Rp)
-                    </label>
-                    <input 
-                      type="number"
-                      placeholder="35000"
-                      className={cn(
-                        "w-full bg-black/30 border rounded-2xl px-5 py-3.5 outline-none transition-all text-foreground font-bold text-sm",
-                        formErrors.base_price ? "border-red-500/80 focus:border-red-500" : "border-white/10 focus:border-primary/50"
-                      )}
-                      value={newKiosk.base_price}
-                      onChange={e => {
-                        setNewKiosk({...newKiosk, base_price: e.target.value});
-                        if (formErrors.base_price) setFormErrors({...formErrors, base_price: ''});
-                      }}
-                    />
-                    {formErrors.base_price && (
-                      <p className="text-[10px] text-red-400 font-bold ml-1 flex items-center gap-1">
-                        <AlertCircle className="w-3 h-3" /> {formErrors.base_price}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Optional Custom Device ID */}
-                  <div className="space-y-2">
-                    <label className="text-[10px] font-black text-muted uppercase tracking-[0.2em] ml-1 flex items-center justify-between">
-                      <span>Device ID (Opsional)</span>
-                      <span className="text-[9px] text-muted/60 normal-case font-medium">Auto-generate bila dikosongkan</span>
-                    </label>
-                    <input 
-                      placeholder="e.g. KSK-0004"
-                      className={cn(
-                        "w-full bg-black/30 border rounded-2xl px-5 py-3.5 outline-none transition-all text-foreground font-mono font-bold text-sm",
-                        formErrors.id ? "border-red-500/80 focus:border-red-500" : "border-white/10 focus:border-primary/50"
-                      )}
-                      value={newKiosk.id}
-                      onChange={e => {
-                        setNewKiosk({...newKiosk, id: e.target.value});
-                        if (formErrors.id) setFormErrors({...formErrors, id: ''});
-                      }}
-                    />
-                    {formErrors.id && (
-                      <p className="text-[10px] text-red-400 font-bold ml-1 flex items-center gap-1">
-                        <AlertCircle className="w-3 h-3" /> {formErrors.id}
-                      </p>
-                    )}
-                  </div>
                 </div>
 
-                <div className="pt-4 flex gap-3">
-                  <button 
-                    onClick={handleConfirmRegistration}
-                    disabled={isRegistering}
-                    className="px-8 py-3.5 bg-primary text-[#10172A] rounded-2xl font-black uppercase tracking-wider text-xs hover:opacity-90 transition-all shadow-xl shadow-primary/10 disabled:opacity-50 cursor-pointer"
-                  >
-                    Konfirmasi Pendaftaran
-                  </button>
-                  <button 
-                    onClick={() => {
-                      setIsAdding(false);
-                      setFormErrors({});
-                    }}
-                    className="px-8 py-3.5 bg-white/5 rounded-2xl font-black uppercase tracking-wider text-xs hover:bg-white/10 transition-all text-muted cursor-pointer"
-                  >
-                    Batal
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Empty State */}
-            {displayedKiosks.length === 0 && (
-              <div className="bg-[#1E293B]/60 border border-white/5 rounded-[2.5rem] p-16 text-center space-y-6 flex flex-col items-center justify-center">
-                <div className="w-20 h-20 rounded-3xl bg-primary/10 text-primary flex items-center justify-center shadow-2xl">
-                  <Monitor className="w-10 h-10" />
-                </div>
-                <div className="max-w-md space-y-2">
-                  <h3 className="text-2xl font-black uppercase tracking-tight text-foreground">Tidak Ada Kiosk Terdaftar</h3>
-                  <p className="text-xs text-muted font-medium leading-relaxed">
-                    {canManage 
-                      ? "Belum ada stasiun photobooth yang terdaftar. Klik tombol di atas untuk mendaftarkan kiosk pertama Anda."
-                      : "Tidak ada stasiun kiosk yang dialokasikan untuk akun mitra Anda saat ini."}
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {/* Kiosks Grid Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-8">
-              {displayedKiosks.map((kiosk, i) => {
-                const telemetry = normalizeKioskTelemetry(kiosk.health);
-                const isOnline = kiosk.status === 'online';
-                const isIdle = kiosk.status === 'idle';
-                const isRestarting = kiosk.status === 'restarting';
-                const isOffline = kiosk.status === 'offline';
-                const isUnknown = kiosk.status === 'unknown';
-                const isMaintenance = Boolean(kiosk.config?.maintenanceMode);
-
-                return (
-                  <motion.div 
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: i * 0.08 }}
-                    key={kiosk.id} 
-                    className={cn(
-                      "bg-[#1E293B] border rounded-[2.5rem] p-8 shadow-2xl transition-all duration-300 flex flex-col justify-between group",
-                      isMaintenance ? "border-amber-500/40" : "border-white/5 hover:border-primary/30"
-                    )}
-                  >
-                    <div>
-                      {/* Top Header Row */}
-                      <div className="flex justify-between items-start mb-6">
-                        <div className="flex items-center gap-4">
-                          <div className={cn(
-                            "w-14 h-14 rounded-2xl flex items-center justify-center transition-all shadow-lg",
-                            isOnline ? "bg-emerald-500/10 text-emerald-400 shadow-emerald-500/10" : 
-                            isIdle ? "bg-amber-500/10 text-amber-400 shadow-amber-500/10" : 
-                            isRestarting ? "bg-blue-500/10 text-blue-400 shadow-blue-500/10 animate-pulse" : 
-                            isOffline ? "bg-red-500/10 text-red-400 shadow-red-500/10" :
-                            "bg-slate-500/10 text-slate-400 shadow-slate-500/10"
-                          )}>
-                            <Monitor className="w-7 h-7" />
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <h3 className="font-black text-xl tracking-tight text-foreground uppercase">{kiosk.name}</h3>
-                              {isMaintenance && (
-                                <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/30 text-amber-400 text-[8px] font-black uppercase tracking-wider">
-                                  Maintenance
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex flex-col gap-1 mt-1 text-[10px] text-muted font-bold">
-                              <div className="flex items-center gap-1.5 uppercase tracking-wider text-muted/80">
-                                <MapPin className="w-3 h-3 text-primary/50" /> {kiosk.location || 'Lokasi Belum Diisi'}
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono text-primary/80 font-black">{kiosk.id}</span>
-                                {kiosk.base_price !== undefined && (
-                                  <span className="text-emerald-400 font-black">
-                                    Rp {Number(kiosk.base_price).toLocaleString('id-ID')}
-                                  </span>
-                                )}
-                              </div>
-                              {/* Deterministic Heartbeat Text */}
-                              <div className="flex items-center gap-1.5 text-[9px] text-muted/60 font-medium">
-                                <Clock className="w-3 h-3" />
-                                <span>{formatLastHeartbeat(kiosk.lastHeartbeat)}</span>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Status Badge */}
-                        <div className={cn(
-                          "px-3 py-1.5 rounded-full text-[9px] font-black uppercase tracking-widest border",
-                          isOnline ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20" : 
-                          isIdle ? "bg-amber-500/10 text-amber-400 border-amber-500/20" : 
-                          isRestarting ? "bg-blue-500/10 text-blue-400 border-blue-500/20 animate-pulse" : 
-                          isOffline ? "bg-red-500/10 text-red-400 border-red-500/20" :
-                          "bg-slate-500/10 text-slate-400 border-slate-500/20"
-                        )}>
-                          {kiosk.status}
-                        </div>
+                <div className="px-5 pb-5 flex-1 space-y-4">
+                  {hasReport ? (
+                    <>
+                      <Meter icon={HardDrive} label="Penyimpanan" value={telemetry.storage} warn={telemetry.storage !== null && telemetry.storage >= 85} />
+                      <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted">
+                        <span className="flex items-center gap-1.5">
+                          <Camera className="w-3.5 h-3.5" /> Kamera{' '}
+                          <b className={cn('font-semibold', telemetry.camera === null ? 'text-muted' : cameraOk ? 'text-emerald-700' : 'text-red-700')}>
+                            {telemetry.camera === null ? 'belum ada laporan' : cameraOk ? 'baik' : telemetry.camera.toLowerCase()}
+                          </b>
+                        </span>
+                        <span className="flex items-center gap-1.5">
+                          <StickyNote className="w-3.5 h-3.5" /> Sisa cetak{' '}
+                          <b className="font-semibold text-foreground">{telemetry.printsRemaining ?? '–'}</b>
+                        </span>
                       </div>
+                      {forecast && <p className="text-xs text-muted">{forecast}</p>}
+                    </>
+                  ) : (
+                    <p className="text-sm text-muted rounded-xl bg-well px-4 py-3">
+                      {kiosk.status === 'online'
+                        ? 'Photobooth terhubung. Kondisi kamera, penyimpanan, dan sisa kertas muncul bila kiosk-agent dijalankan.'
+                        : 'Belum ada laporan kondisi perangkat. Pasang kunci kiosk di perangkatnya untuk mulai memantau.'}
+                    </p>
+                  )}
+                  {printer && (
+                    <p className="text-xs text-muted flex items-center gap-1.5" title={device?.printer?.error ?? undefined}>
+                      <Printer className="w-3.5 h-3.5 shrink-0" /> Printer label {device?.printer?.name}{' '}
+                      <b className={cn('font-semibold', printer.tone)}>{printer.label}</b>
+                    </p>
+                  )}
 
-                      {/* Hardware Telemetry Progress Bars */}
-                      <div className="grid grid-cols-3 gap-4 mb-6 p-4 bg-black/20 rounded-2xl border border-white/5">
-                        {/* Ink */}
-                        <div className="space-y-2">
-                          <span className="text-muted text-[9px] font-black uppercase tracking-wider block">Ink</span>
-                          <div className="h-2 bg-white/5 rounded-full overflow-hidden">
-                            <div 
-                              style={{ width: telemetry.printerInk !== null ? `${telemetry.printerInk}%` : '0%' }}
-                              className={cn(
-                                "h-full rounded-full transition-all duration-700",
-                                telemetry.printerInk === null ? "bg-transparent" :
-                                telemetry.printerInk > 20 ? "bg-primary" : "bg-red-500"
-                              )} 
-                            />
-                          </div>
-                          <p className="text-[11px] font-black text-foreground">
-                            {telemetry.printerInk !== null ? `${telemetry.printerInk}%` : <span className="text-muted/60 font-medium">Unknown</span>}
-                          </p>
-                        </div>
-
-                        {/* Storage */}
-                        <div className="space-y-2">
-                          <span className="text-muted text-[9px] font-black uppercase tracking-wider block">Disk</span>
-                          <div className="h-2 bg-white/5 rounded-full overflow-hidden">
-                            <div 
-                              style={{ width: telemetry.storage !== null ? `${telemetry.storage}%` : '0%' }}
-                              className="h-full bg-blue-500 rounded-full transition-all duration-700" 
-                            />
-                          </div>
-                          <p className="text-[11px] font-black text-foreground">
-                            {telemetry.storage !== null ? `${telemetry.storage}%` : <span className="text-muted/60 font-medium">Unknown</span>}
-                          </p>
-                        </div>
-
-                        {/* Cam */}
-                        <div className="space-y-2">
-                          <span className="text-muted text-[9px] font-black uppercase tracking-wider block">Cam</span>
-                          <div className="pt-0.5">
-                            <span className={cn(
-                              "text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md inline-block",
-                              telemetry.camera === 'GOOD' ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20" :
-                              telemetry.camera ? "bg-red-500/10 text-red-400 border border-red-500/20" :
-                              "bg-white/5 text-muted/60"
-                            )}>
-                              {telemetry.camera || 'N/A'}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
+                  {(maintenance || alerts.length > 0) && (
+                    <div className="flex flex-wrap gap-2">
+                      {maintenance && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-800 text-xs">
+                          <Wrench className="w-3.5 h-3.5" /> Mode perawatan
+                        </span>
+                      )}
+                      {alerts.map(alert => (
+                        <span key={alert} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-red-500/15 text-red-700 text-xs">
+                          <AlertTriangle className="w-3.5 h-3.5" /> {alert}
+                        </span>
+                      ))}
                     </div>
+                  )}
 
-                    {/* Action Buttons Row */}
-                    <div className="flex gap-2 pt-2 border-t border-white/5">
-                      {/* Maintenance Mode Toggle Button */}
-                      <button 
-                        onClick={() => handleToggleMaintenance(kiosk)}
-                        className={cn(
-                          "px-3.5 py-3.5 rounded-2xl transition-all cursor-pointer font-black text-[10px] uppercase flex items-center justify-center",
-                          isMaintenance 
-                            ? "bg-amber-500/20 text-amber-400 hover:bg-amber-500/30 border border-amber-500/30 shadow-[0_0_12px_rgba(245,158,11,0.2)]" 
-                            : "bg-white/5 text-muted hover:bg-white/10 hover:text-foreground"
-                        )}
-                        title={isMaintenance ? "Matikan Mode Perawatan" : "Nyalakan Mode Perawatan"}
-                      >
-                        <Wrench className="w-4 h-4" />
-                      </button>
+                  <div className="flex items-center justify-between text-sm pt-3 border-t border-line">
+                    <span className="font-mono text-xs text-muted">{kiosk.id}</span>
+                    <span className="text-muted">
+                      Harga dasar{' '}
+                      <b className="text-primary font-bold">
+                        {kiosk.base_price ? `Rp ${Number(kiosk.base_price).toLocaleString('id-ID')}` : 'ikut frame'}
+                      </b>
+                    </span>
+                  </div>
+                </div>
 
-                      {/* 8-Tab Config Button */}
-                      <button 
-                        onClick={() => handleOpenConfig(kiosk)}
-                        className="flex-1 py-3.5 bg-primary text-[#10172A] rounded-2xl text-[10px] font-black uppercase tracking-[0.2em] transition-all shadow-xl shadow-primary/5 hover:shadow-primary/15 flex items-center justify-center gap-2 group cursor-pointer"
-                        title="Buka Konfigurasi 8 Tab"
-                      >
-                        <Settings className="w-4 h-4 group-hover:rotate-90 transition-transform duration-500" />
-                        Config
-                      </button>
+                <div className="flex gap-1.5 p-3 bg-well border-t border-line">
+                  <button
+                    onClick={() => setConfigId(kiosk.id)}
+                    className="flex-1 py-2.5 rounded-xl bg-primary text-primary-foreground text-sm font-bold flex items-center justify-center gap-2 hover:brightness-110 cursor-pointer"
+                  >
+                    <Settings className="w-4 h-4" /> Atur
+                  </button>
+                  {[
+                    { label: maintenance ? 'Akhiri perawatan' : 'Mode perawatan', icon: Wrench, run: () => toggleMaintenance(kiosk), active: maintenance, show: true },
+                    { label: 'Restart kiosk', icon: RefreshCcw, run: () => setRestartTarget(kiosk), show: canRestart },
+                    { label: 'Kunci perangkat', icon: Key, run: () => setCredential({ kiosk, credentials: getCredentials(kiosk) }), show: true },
+                    { label: 'Hapus kiosk', icon: Trash2, run: () => setDeleteTarget(kiosk), danger: true, show: true },
+                  ].filter(a => a.show).map(({ label, icon: Icon, run, active, danger }) => (
+                    <button
+                      key={label}
+                      onClick={run}
+                      disabled={busy}
+                      title={label}
+                      aria-label={`${label}: ${kiosk.name}`}
+                      className={cn(
+                        'w-11 rounded-xl grid place-items-center transition-colors cursor-pointer disabled:opacity-40',
+                        active ? 'bg-amber-500/20 text-amber-800' : 'bg-well text-muted',
+                        danger ? 'hover:bg-red-500/20 hover:text-red-700' : 'hover:bg-baby/50 hover:text-foreground'
+                      )}
+                    >
+                      <Icon className="w-4 h-4" />
+                    </button>
+                  ))}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
 
-                      {/* Restart Button */}
-                      <button 
-                        onClick={() => handleRestart(kiosk.id, kiosk.name)}
-                        disabled={kiosk.status === 'restarting'}
-                        className="px-3.5 py-3.5 bg-white/5 hover:bg-red-500/10 text-muted hover:text-red-400 rounded-2xl transition-all disabled:opacity-50 cursor-pointer"
-                        title="Remote Restart Kiosk"
-                      >
-                        <RefreshCcw className={cn("w-4 h-4", kiosk.status === 'restarting' && "animate-spin")} />
-                      </button>
-
-                      {/* View Credentials Button */}
-                      <button 
-                        onClick={() => handleViewCredentials(kiosk)}
-                        className="px-3.5 py-3.5 bg-white/5 hover:bg-amber-500/10 text-muted hover:text-amber-400 rounded-2xl transition-all cursor-pointer"
-                        title="Lihat Device Credentials (API Key)"
-                      >
-                        <Key className="w-4 h-4" />
-                      </button>
-
-                      {/* Delete Kiosk Button */}
-                      <button 
-                        onClick={() => handleDeleteClick(kiosk)}
-                        className="px-3.5 py-3.5 bg-white/5 hover:bg-red-500/10 text-muted hover:text-red-400 rounded-2xl transition-all cursor-pointer"
-                        title="Soft Delete Kiosk"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </motion.div>
-                );
-              })}
+      {formOpen && (
+        <div className="fixed inset-0 !m-0 z-50 bg-navy/65 flex items-center justify-center p-4" onClick={() => !saving && closeForm()}>
+          <form
+            onSubmit={handleRegister}
+            onClick={e => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Tambah kiosk"
+            className="w-full max-w-md rounded-2xl border border-line bg-card p-6 shadow-soft space-y-4"
+          >
+            <div className="flex items-start justify-between">
+              <div>
+                <h2 className="text-lg font-bold text-foreground">Tambah kiosk</h2>
+                <p className="text-sm text-muted mt-0.5">Kunci perangkat dibuat otomatis setelah disimpan.</p>
+              </div>
+              <button type="button" onClick={closeForm} disabled={saving} aria-label="Tutup" className="p-1.5 rounded-lg text-muted hover:bg-baby/50 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            {([
+              { field: 'name', label: 'Nama kiosk', placeholder: 'Kiosk Lobi Utara', type: 'text' },
+              { field: 'location', label: 'Lokasi', placeholder: 'TULT Lantai 1', type: 'text' },
+              { field: 'base_price', label: 'Harga dasar per sesi (Rp)', placeholder: 'Kosongkan untuk ikut harga frame', type: 'number' },
+              { field: 'id', label: 'ID perangkat (opsional)', placeholder: 'Otomatis, contoh KSK-0004', type: 'text' },
+            ] as const).map(({ field, label, placeholder, type }) => (
+              <label key={field} className="block">
+                <span className="text-sm text-foreground/90">{label}</span>
+                <input
+                  type={type}
+                  min={type === 'number' ? 0 : undefined}
+                  autoFocus={field === 'name'}
+                  value={form[field]}
+                  placeholder={placeholder}
+                  onChange={e => setField(field, e.target.value)}
+                  className={cn(fieldClass, 'mt-1.5', formErrors[field] && 'border-red-500/70')}
+                />
+                {formErrors[field] && <span className="text-xs text-red-700 mt-1 block">{formErrors[field]}</span>}
+              </label>
+            ))}
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={closeForm} disabled={saving} className="px-4 py-2.5 rounded-xl text-sm text-foreground hover:bg-baby/50 cursor-pointer">Batal</button>
+              <button type="submit" disabled={saving} className="px-5 py-2.5 rounded-xl text-sm font-bold bg-primary text-primary-foreground cursor-pointer disabled:opacity-50">
+                {saving ? 'Menyimpan…' : 'Simpan'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
-      {/* Device Credentials Modal */}
+      {restartTarget && (
+        <ConfirmDialog
+          title={`Restart ${restartTarget.name}?`}
+          message="Sesi foto yang sedang berjalan di kiosk ini akan terputus."
+          confirmLabel="Restart"
+          onCancel={() => setRestartTarget(null)}
+          onConfirm={() => {
+            const kiosk = restartTarget;
+            setRestartTarget(null);
+            runOnKiosk(kiosk, () => restartKiosk(kiosk.id), isLive ? `Perintah restart terkirim ke ${kiosk.name}.` : `${kiosk.name} di-restart (simulasi).`);
+          }}
+        />
+      )}
+
       <DeviceCredentialModal
-        isOpen={credentialModal.isOpen}
-        onClose={() => setCredentialModal({ isOpen: false, kiosk: null, credentials: null })}
-        kioskName={credentialModal.kiosk?.name || 'Kiosk'}
-        credentials={credentialModal.credentials}
-        onRegenerateKey={handleRegenerateKeyFromModal}
-        canRegenerate={canManage}
+        isOpen={Boolean(credential)}
+        onClose={() => setCredential(null)}
+        kioskName={credential?.kiosk.name || ''}
+        credentials={credential?.credentials ?? null}
+        isLive={isLive}
+        canRegenerate
+        onRegenerateKey={async () => {
+          if (!credential) return;
+          const credentials = await regenerateKey(credential.kiosk.id);
+          setCredential({ ...credential, credentials });
+        }}
       />
 
-      {/* Delete Kiosk Confirmation Modal */}
       <DeleteKioskConfirmModal
-        isOpen={deleteModal.isOpen}
-        onClose={() => setDeleteModal({ isOpen: false, kiosk: null })}
-        kiosk={deleteModal.kiosk}
-        onConfirmDelete={handleConfirmDelete}
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        kiosk={deleteTarget}
+        isLive={isLive}
+        onConfirmDelete={async id => {
+          try {
+            await deleteKiosk(id, deleteTarget?.name);
+          } catch (err: any) {
+            toast.error(err?.message || 'Gagal menghapus kiosk.');
+            throw err;
+          }
+        }}
       />
     </div>
   );

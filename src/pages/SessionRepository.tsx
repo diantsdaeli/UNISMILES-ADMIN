@@ -1,1202 +1,767 @@
-import React, { useState, useMemo } from 'react';
-import { 
-  Search, 
-  Filter, 
-  Download, 
-  ExternalLink, 
-  CheckCircle2, 
-  Clock, 
-  AlertCircle,
-  FileSpreadsheet,
-  X,
-  Mail,
-  Printer,
-  Shield,
-  Image as ImageIcon,
-  LayoutGrid,
-  List,
-  RefreshCw,
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
   ChevronLeft,
   ChevronRight,
-  Eye,
-  Store,
-  Sparkles,
-  ShieldAlert,
-  Lock
+  Copy,
+  Download,
+  ExternalLink,
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  FileSpreadsheet,
+  Filter,
+  Image as ImageIcon,
+  Mail,
+  Monitor,
+  Printer,
+  Search,
+  Settings,
+  X,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { cn } from '../lib/utils';
+import api from '../lib/api';
 import { useSession } from '../SessionContext';
 import { useKiosk } from '../KioskContext';
-import { 
-  SessionItem, 
+import { useAuth } from '../components/AuthProvider';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import {
+  PrintJobStatus,
+  SessionItem,
   SessionPhoto,
-  categorizeSessionPhotos, 
+  categorizeSessionPhotos,
+  fetchPrintJob,
   filterSessions,
   generateExportCSV,
-  auditReprintSafety,
-  sendDigitalCopySimulation,
-  isSafePhotoUrl
+  isSafePhotoUrl,
+  reprintSession,
+  sendSessionEmail,
 } from '../lib/sessionService';
-import { 
-  fetchPaymentVerificationAttempts, 
-  PaymentVerificationAttempt 
+import {
+  PaymentVerificationAttempt,
+  fetchPaymentVerificationAttempts,
+  overridePaymentAttempt,
 } from '../lib/paymentService';
-import api from '../lib/api';
-import { toast } from 'sonner';
+import { assertTemplateMutationAllowed, isTemplateLiveMode } from '../lib/templates';
+import { publicAssetOrigin } from '../lib/urls';
+
+const fieldClass =
+  'bg-well border border-line rounded-xl px-3.5 py-2.5 text-sm text-foreground outline-none focus:border-primary/60 placeholder:text-muted';
+
+const rupiah = (value: number) => `Rp ${Math.round(value || 0).toLocaleString('id-ID')}`;
+
+const formatDateTime = (value?: string | null) => {
+  const date = new Date(value || '');
+  return Number.isNaN(date.getTime())
+    ? '–'
+    : date.toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
+
+const SESSION_STATUS: Record<string, { label: string; tone: string }> = {
+  Success: { label: 'Selesai', tone: 'bg-emerald-500/15 text-emerald-700' },
+  'Failed (Paper Jam)': { label: 'Gagal cetak', tone: 'bg-red-500/15 text-red-700' },
+  Pending: { label: 'Menunggu', tone: 'bg-amber-500/15 text-amber-800' },
+  active: { label: 'Berlangsung', tone: 'bg-sky-500/15 text-primary' },
+  abandoned: { label: 'Ditinggalkan', tone: 'bg-baby/60 text-foreground' },
+};
+
+const PAYMENT_STATUS: Record<string, { label: string; tone: string }> = {
+  paid: { label: 'Lunas', tone: 'bg-emerald-500/15 text-emerald-700' },
+  pending: { label: 'Belum bayar', tone: 'bg-amber-500/15 text-amber-800' },
+  failed: { label: 'Ditolak', tone: 'bg-red-500/15 text-red-700' },
+  expired: { label: 'Kedaluwarsa', tone: 'bg-baby/60 text-foreground' },
+};
+
+const PACKAGE_LABEL: Record<string, string> = { digital: 'Digital', digital_print: 'Digital + cetak' };
+
+const Badge: React.FC<{ map: typeof SESSION_STATUS; value?: string; fallback: string }> = ({ map, value, fallback }) => {
+  const item = (value && map[value]) || { label: fallback, tone: 'bg-baby/60 text-foreground' };
+  return <span className={cn('inline-block px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap', item.tone)}>{item.label}</span>;
+};
+
+const StatusPill: React.FC<{ value: string }> = ({ value }) => {
+  const item = SESSION_STATUS[value] || { label: value, tone: 'bg-baby/60 text-foreground' };
+  const Icon = value === 'Success' ? CheckCircle2 : value.startsWith('Failed') ? AlertCircle : Clock;
+  return (
+    <span className={cn('inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap border border-current/20', item.tone)}>
+      <Icon className="w-3.5 h-3.5" /> {item.label}
+    </span>
+  );
+};
+
+/** Menyimpan satu foto; true bila berhasil. */
+const savePhoto = async (photo: SessionPhoto, filename: string): Promise<boolean> => {
+  if (!isSafePhotoUrl(photo.resolvedUrl)) return false;
+  try {
+    const response = await fetch(photo.resolvedUrl);
+    if (!response.ok) return false;
+    const blobUrl = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(blobUrl);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const saveSessionPhotos = async (session: SessionItem) => {
+  let saved = 0;
+  for (const [index, photo] of session.detailedPhotos.entries()) {
+    const extension = photo.filename.match(/\.\w+$/)?.[0] || '.jpg';
+    if (await savePhoto(photo, `sesi-${session.rawId}-${index + 1}${extension}`)) saved += 1;
+  }
+  const total = session.detailedPhotos.length;
+  if (saved === total) toast.success(`${saved} foto diunduh.`);
+  else toast.error(`${total - saved} dari ${total} foto gagal diunduh.`);
+};
+
+const Photo: React.FC<{ src: string; alt: string; className?: string }> = ({ src, alt, className }) => {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+  if (failed || !src) {
+    return <div className={cn('grid place-items-center bg-well text-muted', className)} title="Foto tidak bisa dimuat"><ImageIcon className="w-5 h-5" /></div>;
+  }
+  return <img src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} className={className} />;
+};
+
+const STATUS_OPTIONS = [
+  ['All Status', 'Semua status'],
+  ['Success', 'Selesai'],
+  ['active', 'Berlangsung'],
+  ['Failed (Paper Jam)', 'Gagal cetak'],
+  ['abandoned', 'Ditinggalkan'],
+];
+
+const headerButton =
+  'px-5 py-3 glass-panel hover:bg-foreground/5 transition-all flex items-center gap-2 text-sm font-semibold border-primary/20 active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';
+const filterClass =
+  'h-10 px-4 glass-panel bg-foreground/5 border-primary/20 rounded-xl text-sm font-bold text-foreground outline-none focus:border-primary/50 cursor-pointer max-w-44';
+const iconButton = 'p-2 hover:bg-sky/10 rounded-lg transition-all text-muted hover:text-primary cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed';
 
 export const SessionRepository: React.FC = () => {
-
   const { sessions, loading, error, isSimulated, dataSourceMode, setDataSourceMode, refreshSessions } = useSession();
   const { kiosks } = useKiosk();
+  const { isSuperAdmin } = useAuth();
+  const isLive = isTemplateLiveMode();
 
-  // Filter States
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('All Status');
-  const [templateFilter, setTemplateFilter] = useState('All Templates');
-  const [kioskFilter, setKioskFilter] = useState('All Kiosks');
-  const [dateRange, setDateRange] = useState({ start: '', end: '' });
-
-  // View States
-  const [viewMode, setViewMode] = useState<'table' | 'gallery'>('table');
-  const [selectedSession, setSelectedSession] = useState<SessionItem | null>(null);
-  const [previewPhoto, setPreviewPhoto] = useState<SessionPhoto | null>(null);
-  const [resendEmail, setResendEmail] = useState('');
-  const [sendingEmail, setSendingEmail] = useState(false);
-  const [verificationAttempts, setVerificationAttempts] = useState<PaymentVerificationAttempt[]>([]);
-  const [loadingAttempts, setLoadingAttempts] = useState(false);
-
-  // Pagination States
-  const [currentPage, setCurrentPage] = useState(1);
+  const [status, setStatus] = useState('All Status');
+  const [kiosk, setKiosk] = useState('All Kiosks');
+  const [template, setTemplate] = useState('All Templates');
+  const [dates, setDates] = useState({ start: '', end: '' });
+  const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [retentionOpen, setRetentionOpen] = useState(false);
 
-  // Load verification attempts when a session is selected
-  React.useEffect(() => {
-    if (selectedSession) {
-      setLoadingAttempts(true);
-      fetchPaymentVerificationAttempts(selectedSession.rawId || selectedSession.id)
-        .then(attempts => setVerificationAttempts(attempts))
-        .catch(err => {
-          console.error('[SessionRepository] Error loading attempts:', err);
-          setVerificationAttempts([]);
-        })
-        .finally(() => setLoadingAttempts(false));
-    } else {
-      setVerificationAttempts([]);
-    }
-  }, [selectedSession]);
+  // Diambil ulang dari daftar supaya detail ikut berubah setelah keputusan pembayaran.
+  const selectedSession = sessions.find(s => s.id === selectedId) ?? null;
 
-  // Filter options derived from data & kiosks
-  const templates = useMemo(() => {
-    return Array.from(new Set(sessions.map(s => s.template || 'Default'))).filter(Boolean);
-  }, [sessions]);
-
+  const templates = useMemo(() => [...new Set(sessions.map(s => s.template))].filter(Boolean).sort(), [sessions]);
   const kioskOptions = useMemo(() => {
-    const list = new Map<string, string>();
-    // Dari data kiosk terdaftar
-    kiosks.forEach(k => list.set(k.id, k.name));
-    // Dari data sesi yang ada
-    sessions.forEach(s => {
-      if (s.kiosk_id && !list.has(s.kiosk_id)) {
-        list.set(s.kiosk_id, s.kiosk_name || s.kiosk_id);
-      }
-    });
-    return Array.from(list.entries()).map(([id, name]) => ({ id, name }));
+    const names = new Map(kiosks.map(k => [k.id, k.name]));
+    sessions.forEach(s => s.kiosk_id && !names.has(s.kiosk_id) && names.set(s.kiosk_id, s.kiosk_name));
+    return [...names];
   }, [kiosks, sessions]);
 
-  // Eksekusi pemfilteran
-  const filteredSessions = useMemo(() => {
-    return filterSessions(sessions, {
-      search,
-      status: statusFilter,
-      template: templateFilter,
-      kiosk: kioskFilter,
-      startDate: dateRange.start,
-      endDate: dateRange.end,
-    });
-  }, [sessions, search, statusFilter, templateFilter, kioskFilter, dateRange]);
+  const filtered = useMemo(() => {
+    const matches = filterSessions(sessions, { search, template, kiosk, startDate: dates.start, endDate: dates.end });
+    return status === 'All Status' ? matches : matches.filter(s => s.status === status);
+  }, [sessions, search, template, kiosk, dates, status]);
 
-  // Statistik KPI Sesi
-  const stats = useMemo(() => {
-    const total = filteredSessions.length;
-    const successful = filteredSessions.filter(s => s.status === 'Success').length;
-    const successRate = total > 0 ? Math.round((successful / total) * 100) : 100;
-    const revenue = filteredSessions.reduce((acc, s) => acc + (s.amount || 0), 0);
-    const totalPhotos = filteredSessions.reduce((acc, s) => acc + (s.photos?.length || 0), 0);
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const visible = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  useEffect(() => setPage(1), [search, status, template, kiosk, dates, pageSize]);
 
-    return { total, successful, successRate, revenue, totalPhotos };
-  }, [filteredSessions]);
-
-  // Pagination Slice
-  const totalPages = Math.ceil(filteredSessions.length / pageSize) || 1;
-  const paginatedSessions = useMemo(() => {
-    const startIndex = (currentPage - 1) * pageSize;
-    return filteredSessions.slice(startIndex, startIndex + pageSize);
-  }, [filteredSessions, currentPage, pageSize]);
-
-  // Reset pagination when filters change
-  React.useEffect(() => {
-    setCurrentPage(1);
-  }, [search, statusFilter, templateFilter, kioskFilter, dateRange, pageSize]);
-
-  // Export CSV dengan perlindungan Formula Injection
-  const handleExportCSV = () => {
-    if (filteredSessions.length === 0) {
-      toast.error('Tidak ada data sesi untuk diekspor.');
-      return;
-    }
-
-    try {
-      const csvContent = generateExportCSV(filteredSessions);
-      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-      const link = document.createElement('a');
-      const url = URL.createObjectURL(blob);
-      link.setAttribute('href', url);
-      link.setAttribute('download', `unismiles_sessions_${new Date().toISOString().split('T')[0]}.csv`);
-      link.style.visibility = 'hidden';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-
-      toast.success(`Berhasil mengekspor ${filteredSessions.length} sesi ke CSV.`);
-    } catch (err: any) {
-      console.error('Export CSV Error:', err);
-      toast.error('Gagal mengekspor file CSV.');
-    }
+  const hasFilter = Boolean(search || dates.start || dates.end) || status !== 'All Status' || template !== 'All Templates' || kiosk !== 'All Kiosks';
+  const resetFilters = () => {
+    setSearch('');
+    setStatus('All Status');
+    setTemplate('All Templates');
+    setKiosk('All Kiosks');
+    setDates({ start: '', end: '' });
   };
 
-  // Unduh satu file foto
-  const downloadUrl = async (url: string, filename: string) => {
-    if (!isSafePhotoUrl(url)) {
-      toast.error('URL foto tidak aman atau tidak diizinkan.');
-      return;
-    }
-    try {
-      const response = await fetch(url);
-      const blob = await response.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(blobUrl);
-    } catch (err) {
-      console.error('Gagal mengunduh gambar langsung:', err);
-      if (isSafePhotoUrl(url) && (url.startsWith('http://') || url.startsWith('https://'))) {
-        window.open(url, '_blank');
-      }
-    }
+  const exportCsv = () => {
+    const blob = new Blob([generateExportCSV(filtered)], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `unismiles-sesi-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    toast.success(`${filtered.length} sesi diekspor.`);
   };
-
-
-  // Unduh seluruh foto sesi sekaligus
-  const downloadSessionPhotos = async (photos: string[], sessionId: string) => {
-    if (!photos || photos.length === 0) {
-      toast.error('Tidak ada foto yang tersedia untuk diunduh pada sesi ini.');
-      return;
-    }
-
-    const toastId = toast.loading(`Mengunduh ${photos.length} foto sesi...`);
-    try {
-      for (let idx = 0; idx < photos.length; idx++) {
-        await downloadUrl(photos[idx], `session-${sessionId.replace(/#/g, '')}-photo-${idx + 1}.jpg`);
-      }
-      toast.success(`Berhasil mengunduh ${photos.length} foto.`, { id: toastId });
-    } catch (err) {
-      toast.error('Gagal mengunduh beberapa foto.', { id: toastId });
-    }
-  };
-
-  // Pengiriman email salinan digital
-  const handleSendEmail = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedSession) return;
-
-    if (!resendEmail.trim()) {
-      toast.error('Masukkan alamat email penerima yang valid.');
-      return;
-    }
-
-    setSendingEmail(true);
-    const toastId = toast.loading('Memproses pengiriman salinan digital...');
-
-    try {
-      const result = await sendDigitalCopySimulation(selectedSession.id, resendEmail);
-      toast.success(result.message, { id: toastId, duration: 4000 });
-      setResendEmail('');
-    } catch (err: any) {
-      toast.error(err?.message || 'Gagal mengirim email salinan digital.', { id: toastId });
-    } finally {
-      setSendingEmail(false);
-    }
-  };
-
-  // Perintah Cetak Ulang dengan Safeguard Fail-Closed
-  const handlePrintCommand = (session: SessionItem) => {
-    const kiosk = kiosks.find(k => k.id === session.kiosk_id);
-    const audit = auditReprintSafety(session, kiosk?.status);
-
-    if (!audit.allowed) {
-      toast.error(audit.reason, { duration: 5000 });
-      return;
-    }
-
-    toast.promise(
-      new Promise((resolve) => setTimeout(resolve, 2000)),
-      {
-        loading: 'Menghubungi layanan printer kiosk...',
-        success: `Perintah cetak ulang terkirim untuk Sesi ${session.id}!`,
-        error: 'Gagal berkomunikasi dengan printer kiosk.',
-      }
-    );
-  };
-
-  const formatDateTime = (timestamp: any) => {
-    if (!timestamp) return 'N/A';
-    try {
-      const date = new Date(timestamp);
-      if (!isNaN(date.getTime())) {
-        return date.toLocaleString('id-ID', {
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit'
-        });
-      }
-    } catch (e) {
-      console.error('Date parsing error', e);
-    }
-    return 'N/A';
-  };
-
-  // Ekstrak detail foto terpisah untuk modal
-  const selectedPhotosCategorized = useMemo(() => {
-    if (!selectedSession) return { framePhoto: null, singlePhotos: [], allPhotos: [] };
-    return categorizeSessionPhotos(selectedSession.photos);
-  }, [selectedSession]);
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500 pb-16">
-      {/* Header Halaman */}
-      <header className="flex flex-col md:flex-row justify-between items-start md:items-end gap-4">
+      <header className="flex flex-wrap justify-between items-end gap-4">
         <div>
-          <div className="flex items-center gap-2 mb-2">
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest bg-primary/10 text-primary border border-primary/20">
-              Modul 5
-            </span>
-            <span className="text-xs text-muted font-bold flex items-center gap-1">
-              <Store className="w-3.5 h-3.5" /> Session & Photo Repository
-            </span>
-          </div>
-          <h1 className="text-4xl font-extrabold tracking-tight">Session Repository</h1>
-          <p className="text-muted mt-1 font-medium">
-            Pemantauan sesi photobooth terpusat, repositori jepretan foto, dan riwayat transaksi pelanggan.
-          </p>
+          <h1 className="text-4xl leading-tight text-primary">Session Repository</h1>
+          <p className="text-muted mt-1 font-medium">Semua sesi foto dari seluruh kiosk, lengkap dengan foto dan pembayarannya.</p>
         </div>
-
-        <div className="flex items-center gap-3 w-full md:w-auto">
-          <button
-            onClick={refreshSessions}
-            disabled={loading}
-            className="p-3 glass-panel hover:bg-foreground/5 rounded-2xl transition-all border-primary/20 text-muted hover:text-primary active:scale-95 disabled:opacity-50"
-            title="Muat Ulang Data Sesi"
-          >
-            <RefreshCw className={cn("w-5 h-5", loading && "animate-spin text-primary")} />
-          </button>
-          
-          <button 
-            onClick={handleExportCSV}
-            className="flex-1 md:flex-initial px-6 py-3 glass-panel hover:bg-foreground/5 transition-all flex items-center justify-center gap-2 text-sm font-extrabold border-primary/20 shadow-[0_0_15px_rgba(255,140,102,0.1)] active:scale-95 cursor-pointer rounded-2xl"
-          >
-            <FileSpreadsheet className="w-5 h-5 text-emerald-400 neon-text-glow" /> Export CSV
+        <div className="flex flex-wrap gap-3">
+          {isLive && isSuperAdmin && (
+            <button onClick={() => setRetentionOpen(true)} className={headerButton}>
+              <Settings className="w-5 h-5 text-primary" /> Hapus otomatis
+            </button>
+          )}
+          <button onClick={exportCsv} disabled={filtered.length === 0} className={headerButton}>
+            <FileSpreadsheet className="w-5 h-5 text-emerald-700" /> Ekspor CSV
           </button>
         </div>
       </header>
 
-      {/* Data Source Mode & Safe Simulation Banner */}
-      <div className={cn(
-        "rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-lg border transition-all",
-        isSimulated ? "bg-amber-500/10 border-amber-500/30" : "bg-blue-500/10 border-blue-500/30"
-      )}>
-        <div className="flex items-start gap-3">
-          <Shield className={cn("w-5 h-5 shrink-0 mt-0.5", isSimulated ? "text-amber-500" : "text-blue-400")} />
-          <div className="text-xs space-y-1">
-            <p className={cn("font-extrabold uppercase tracking-wider flex items-center gap-2", isSimulated ? "text-amber-500" : "text-blue-400")}>
-              {isSimulated ? "SAFE SIMULATION ACTIVE — Fixture Terisolasi" : "AUTHORIZED READ-ONLY ACTIVE — Live Backend Sesi"}
-            </p>
-            <p className="text-foreground/80 leading-relaxed">
-              {isSimulated
-                ? "Sistem saat ini berjalan dalam mode simulasi terisolasi menggunakan fixture sintetis konsisten tanpa memaparkan foto pelanggan riil maupun memicu cetak fisik."
-                : "Sistem membaca data sesi riil langsung dari backend gateway (GET /admin/sessions) dengan otorisasi JWT dan isolasi multi-tenant."}
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-          <span className="text-[10px] font-black uppercase text-muted tracking-wider">Sumber Data:</span>
-          <select
-            value={dataSourceMode}
-            onChange={(e) => setDataSourceMode(e.target.value as any)}
-            className="bg-black/40 border border-white/10 rounded-xl px-3 py-1.5 text-xs text-foreground font-bold outline-none cursor-pointer hover:border-white/20 transition-all"
-          >
-            <option value="SAFE_SIMULATION">Safe Simulation (Sintetis)</option>
-            <option value="AUTHORIZED_READ_ONLY">Authorized Read-Only (Live GET)</option>
+      {!isLive && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-800">
+          <span>{isSimulated ? 'Menampilkan data contoh, bukan sesi asli.' : 'Data asli dari backend, hanya baca.'}</span>
+          <select value={dataSourceMode} onChange={e => setDataSourceMode(e.target.value as any)} aria-label="Sumber data" className={cn(fieldClass, 'py-1.5')}>
+            <option value="SAFE_SIMULATION">Data contoh</option>
+            <option value="AUTHORIZED_READ_ONLY">Backend (hanya baca)</option>
           </select>
-        </div>
-      </div>
-
-      {/* Error State Banner */}
-      {error && (
-        <div className="bg-red-500/10 border border-red-500/30 rounded-2xl p-4 flex items-start justify-between gap-3 shadow-lg">
-          <div className="flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 text-red-500 shrink-0 mt-0.5" />
-            <div className="text-xs space-y-1">
-              <p className="font-extrabold text-red-500 uppercase tracking-wider">
-                Kendala Sinkronisasi Sesi Backend
-              </p>
-              <p className="text-foreground/80 leading-relaxed">{error}</p>
-            </div>
-          </div>
-          <button
-            onClick={refreshSessions}
-            className="px-3 py-1.5 bg-red-500/20 hover:bg-red-500/30 text-red-300 font-bold rounded-xl text-xs transition-colors shrink-0"
-          >
-            Coba Lagi
-          </button>
         </div>
       )}
 
-      {/* KPI Summary Cards */}
-
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="glass-panel p-5 rounded-2xl border-primary/20 relative overflow-hidden">
-          <div className="flex items-center justify-between text-muted mb-2">
-            <span className="text-[10px] font-black uppercase tracking-widest">Total Sesi</span>
-            <Clock className="w-4 h-4 text-primary" />
-          </div>
-          <div className="text-2xl font-black">{stats.total}</div>
-          <p className="text-[10px] text-muted font-bold mt-1">Sesi terfilter</p>
+      {error && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-700">
+          <span>Sesi gagal dimuat: {error}</span>
+          <button onClick={refreshSessions} className="font-semibold hover:underline shrink-0 cursor-pointer">Coba lagi</button>
         </div>
+      )}
 
-        <div className="glass-panel p-5 rounded-2xl border-primary/20 relative overflow-hidden">
-          <div className="flex items-center justify-between text-muted mb-2">
-            <span className="text-[10px] font-black uppercase tracking-widest">Tingkat Sukses</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-          </div>
-          <div className="text-2xl font-black text-emerald-400">{stats.successRate}%</div>
-          <p className="text-[10px] text-muted font-bold mt-1">{stats.successful} dari {stats.total} selesai</p>
-        </div>
-
-        <div className="glass-panel p-5 rounded-2xl border-primary/20 relative overflow-hidden">
-          <div className="flex items-center justify-between text-muted mb-2">
-            <span className="text-[10px] font-black uppercase tracking-widest">Estimasi Pendapatan</span>
-            <Sparkles className="w-4 h-4 text-amber-400" />
-          </div>
-          <div className="text-2xl font-black">Rp {stats.revenue.toLocaleString('id-ID')}</div>
-          <p className="text-[10px] text-muted font-bold mt-1">Total nilai transaksi</p>
-        </div>
-
-        <div className="glass-panel p-5 rounded-2xl border-primary/20 relative overflow-hidden">
-          <div className="flex items-center justify-between text-muted mb-2">
-            <span className="text-[10px] font-black uppercase tracking-widest">Foto Terjepret</span>
-            <ImageIcon className="w-4 h-4 text-indigo-400" />
-          </div>
-          <div className="text-2xl font-black text-indigo-400">{stats.totalPhotos}</div>
-          <p className="text-[10px] text-muted font-bold mt-1">File foto tercatat</p>
-        </div>
-      </div>
-
-      {/* Filter and View Controls Bar */}
-      <div className="flex flex-col lg:flex-row gap-4 justify-between items-stretch lg:items-center">
-        {/* Search Input */}
-        <div className="relative w-full lg:w-80">
+      <div className="flex flex-col min-[1700px]:flex-row gap-4 justify-between min-[1700px]:items-center">
+        <div className="relative w-full min-[1700px]:w-80 shrink-0">
           <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
           <input
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari ID Sesi, Template, atau Kiosk..."
-            className="w-full bg-foreground/5 border border-primary/20 rounded-2xl pl-12 pr-4 py-2.5 outline-none focus:border-primary/50 transition-all text-foreground font-medium text-sm focus:shadow-[0_0_15px_rgba(255,140,102,0.1)]"
+            onChange={e => setSearch(e.target.value)}
+            placeholder="Cari kode sesi, kiosk, atau frame"
+            aria-label="Cari sesi"
+            className="w-full bg-card border border-line rounded-full pl-12 pr-4 py-3 outline-none focus:border-primary/50 transition-all text-foreground font-medium placeholder:text-muted"
           />
         </div>
-
-        {/* Filters Group */}
-        <div className="flex flex-wrap gap-2.5 items-center">
-          {/* Status Filter */}
+        <div className="flex flex-wrap items-center gap-3">
           <div className="relative">
-            <Filter className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-primary pointer-events-none" />
-            <select 
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="pl-9 pr-8 py-2 glass-panel bg-foreground/5 border-primary/20 rounded-xl text-xs font-bold outline-none focus:border-primary/50 appearance-none cursor-pointer"
-            >
-              <option value="All Status" className="bg-background text-foreground">Semua Status</option>
-              <option value="Success" className="bg-background text-foreground">Success</option>
-              <option value="Failed (Paper Jam)" className="bg-background text-foreground">Failed (Paper Jam)</option>
-              <option value="Pending" className="bg-background text-foreground">Pending</option>
+            <Filter className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-primary pointer-events-none" />
+            <select value={status} onChange={e => setStatus(e.target.value)} aria-label="Status" className={cn(filterClass, 'pl-10')}>
+              {STATUS_OPTIONS.map(([value, label]) => <option key={value} value={value} className="bg-background">{label}</option>)}
             </select>
           </div>
-
-          {/* Kiosk Filter */}
-          <div className="relative">
-            <select 
-              value={kioskFilter}
-              onChange={(e) => setKioskFilter(e.target.value)}
-              className="px-3.5 py-2 glass-panel bg-foreground/5 border-primary/20 rounded-xl text-xs font-bold outline-none focus:border-primary/50 appearance-none cursor-pointer"
-            >
-              <option value="All Kiosks" className="bg-background text-foreground">Semua Kiosk</option>
-              {kioskOptions.map(k => (
-                <option key={k.id} value={k.id} className="bg-background text-foreground">
-                  {k.name} ({k.id})
-                </option>
-              ))}
-            </select>
+          <select value={kiosk} onChange={e => setKiosk(e.target.value)} aria-label="Kiosk" className={filterClass}>
+            <option value="All Kiosks" className="bg-background">Semua kiosk</option>
+            {kioskOptions.map(([id, name]) => <option key={id} value={id} className="bg-background">{name}</option>)}
+          </select>
+          <select value={template} onChange={e => setTemplate(e.target.value)} aria-label="Frame" className={filterClass}>
+            <option value="All Templates" className="bg-background">Semua frame</option>
+            {templates.map(name => <option key={name} value={name} className="bg-background">{name}</option>)}
+          </select>
+          <div className="h-10 flex items-center gap-1 glass-panel px-2 border-primary/20 rounded-xl">
+            <input type="date" value={dates.start} max={dates.end || undefined} onChange={e => setDates(d => ({ ...d, start: e.target.value }))} aria-label="Dari tanggal" className="bg-transparent text-xs font-bold px-1 outline-none text-foreground scheme-dark" />
+            <span className="text-muted text-xs font-bold">s/d</span>
+            <input type="date" value={dates.end} min={dates.start || undefined} onChange={e => setDates(d => ({ ...d, end: e.target.value }))} aria-label="Sampai tanggal" className="bg-transparent text-xs font-bold px-1 outline-none text-foreground scheme-dark" />
           </div>
-
-          {/* Template Filter */}
-          <div className="relative">
-            <select 
-              value={templateFilter}
-              onChange={(e) => setTemplateFilter(e.target.value)}
-              className="px-3.5 py-2 glass-panel bg-foreground/5 border-primary/20 rounded-xl text-xs font-bold outline-none focus:border-primary/50 appearance-none cursor-pointer"
-            >
-              <option value="All Templates" className="bg-background text-foreground">Semua Template</option>
-              {templates.map(t => (
-                <option key={t} value={t} className="bg-background text-foreground">{t}</option>
-              ))}
-            </select>
-          </div>
-          
-          {/* Date Range Picker */}
-          <div className="flex items-center gap-1.5 glass-panel p-1 border-primary/20 rounded-xl">
-            <input 
-              type="date"
-              value={dateRange.start}
-              onChange={(e) => setDateRange(prev => ({ ...prev, start: e.target.value }))}
-              className="bg-transparent text-[11px] font-bold px-2 py-1 outline-none text-foreground color-scheme-dark"
-              title="Tanggal Awal"
-            />
-            <span className="text-muted text-[9px] font-black">S/D</span>
-            <input 
-              type="date"
-              value={dateRange.end}
-              onChange={(e) => setDateRange(prev => ({ ...prev, end: e.target.value }))}
-              className="bg-transparent text-[11px] font-bold px-2 py-1 outline-none text-foreground color-scheme-dark"
-              title="Tanggal Akhir"
-            />
-          </div>
-
-          {/* View Mode Toggle */}
-          <div className="flex items-center glass-panel p-1 border-primary/20 rounded-xl ml-auto">
-            <button
-              onClick={() => setViewMode('table')}
-              className={cn(
-                "p-1.5 rounded-lg transition-all text-xs flex items-center gap-1",
-                viewMode === 'table' ? "bg-primary text-[#10172A] font-extrabold shadow-sm" : "text-muted hover:text-foreground"
-              )}
-              title="Tampilan Tabel"
-            >
-              <List className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => setViewMode('gallery')}
-              className={cn(
-                "p-1.5 rounded-lg transition-all text-xs flex items-center gap-1",
-                viewMode === 'gallery' ? "bg-primary text-[#10172A] font-extrabold shadow-sm" : "text-muted hover:text-foreground"
-              )}
-              title="Tampilan Galeri Foto"
-            >
-              <LayoutGrid className="w-4 h-4" />
-            </button>
-          </div>
+          {hasFilter && <button onClick={resetFilters} className="text-sm font-bold text-primary hover:underline cursor-pointer">Reset</button>}
         </div>
       </div>
 
-      {/* Konten Utama: Tabel atau Galeri Foto */}
-      {viewMode === 'table' ? (
-        <div className="glass-panel overflow-hidden neon-border border-primary/20 rounded-2xl">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-primary/10 bg-foreground/5">
-                  <th className="px-6 py-4 text-xs font-bold uppercase tracking-widest text-muted">Session ID</th>
-                  <th className="px-6 py-4 text-xs font-bold uppercase tracking-widest text-muted">Kiosk Asal</th>
-                  <th className="px-6 py-4 text-xs font-bold uppercase tracking-widest text-muted">Waktu</th>
-                  <th className="px-6 py-4 text-xs font-bold uppercase tracking-widest text-muted">Template</th>
-                  <th className="px-6 py-4 text-xs font-bold uppercase tracking-widest text-muted">Foto</th>
-                  <th className="px-6 py-4 text-xs font-bold uppercase tracking-widest text-muted">Nominal</th>
-                  <th className="px-6 py-4 text-xs font-bold uppercase tracking-widest text-muted">Status</th>
-                  <th className="px-6 py-4 text-xs font-bold uppercase tracking-widest text-muted text-right">Aksi</th>
+      <div className="glass-panel overflow-hidden neon-border border-primary/20">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-primary/10 bg-foreground/5 text-xs font-bold text-muted">
+                {['Kode sesi', 'Kiosk', 'Waktu', 'Frame', 'Foto', 'Nominal', 'Status'].map(label => <th key={label} className="px-3.5 py-4 whitespace-nowrap">{label}</th>)}
+                <th className="px-3.5 py-4 text-right">Aksi</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-primary/5">
+              {visible.map(session => {
+                const { framePhoto, singlePhotos } = categorizeSessionPhotos(session.photos);
+                const thumbs = [...(framePhoto ? [framePhoto] : []), ...singlePhotos];
+                return (
+                  <tr key={session.id} onClick={() => setSelectedId(session.id)} className="hover:bg-foreground/[0.03] transition-colors cursor-pointer">
+                    <td className="px-3.5 py-4 font-mono font-bold text-primary whitespace-nowrap">{session.id}</td>
+                    <td className="px-3.5 py-4">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-well border border-line text-foreground whitespace-nowrap">
+                        <Monitor className="w-3.5 h-3.5 text-primary" /> {session.kiosk_name}
+                      </span>
+                    </td>
+                    <td className="px-3.5 py-4 text-sm font-medium text-foreground/80 whitespace-nowrap">{formatDateTime(session.timestamp)}</td>
+                    <td className="px-3.5 py-4 text-sm font-bold text-foreground">{session.template}</td>
+                    <td className="px-3.5 py-4">
+                      {thumbs.length > 0 ? (
+                        <div className="flex -space-x-2">
+                          {thumbs.slice(0, 3).map(photo => <Photo key={photo.url} src={photo.resolvedUrl} alt="" className="h-9 w-9 rounded-lg ring-2 ring-background object-cover shadow-soft bg-card" />)}
+                          {thumbs.length > 3 && <span className="h-9 w-9 grid place-items-center rounded-lg bg-card text-xs font-bold text-foreground ring-2 ring-background">+{thumbs.length - 3}</span>}
+                        </div>
+                      ) : <span className="text-xs font-medium text-muted whitespace-nowrap">Belum ada foto</span>}
+                    </td>
+                    <td className="px-3.5 py-4 whitespace-nowrap">
+                      <span className="text-sm font-bold text-foreground tabular-nums">{rupiah(session.amount)}</span>
+                      <p className="text-xs text-muted">{PAYMENT_STATUS[String(session.payment_status)]?.label ?? 'Belum diketahui'}</p>
+                    </td>
+                    <td className="px-3.5 py-4"><StatusPill value={session.status} /></td>
+                    <td className="px-3.5 py-4" onClick={e => e.stopPropagation()}>
+                      <div className="flex justify-end gap-1">
+                        <button onClick={() => setSelectedId(session.id)} title="Lihat detail" aria-label={`Lihat detail ${session.id}`} className={iconButton}><ExternalLink className="w-4 h-4" /></button>
+                        <button onClick={() => saveSessionPhotos(session)} disabled={session.photos.length === 0} title="Unduh foto" aria-label={`Unduh foto ${session.id}`} className={iconButton}><Download className="w-4 h-4" /></button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+              {filtered.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="px-6 py-14 text-center text-sm font-medium text-muted">
+                    {loading ? 'Memuat sesi…' : sessions.length === 0 ? 'Belum ada sesi. Sesi muncul di sini setelah kiosk dipakai berfoto.' : 'Tidak ada sesi yang cocok dengan filter ini.'}
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-primary/5">
-                {paginatedSessions.map((session) => (
-                  <tr key={session.id} className="hover:bg-foreground/[0.02] transition-colors group">
-                    <td className="px-6 py-4">
-                      <span className="font-mono text-primary font-bold neon-text-glow">{session.id}</span>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div>
-                        <span className="text-sm font-bold text-foreground block">{session.kiosk_name}</span>
-                        <span className="text-[10px] text-muted font-mono">{session.kiosk_id}</span>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <span className="text-sm text-foreground/80 font-medium">
-                        {formatDateTime(session.timestamp)}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4">
-                      <span className="text-sm font-bold text-foreground">{session.template || 'Default'}</span>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className="flex -space-x-2 overflow-hidden items-center">
-                        {(session.photos || []).slice(0, 3).map((photo: string, idx: number) => (
-                          <div 
-                            key={idx}
-                            onClick={() => setPreviewPhoto(session.detailedPhotos[idx] || {
-                              url: photo,
-                              resolvedUrl: photo,
-                              filename: `photo-${idx + 1}.jpg`,
-                              isFrame: idx === session.photos.length - 1,
-                              isPrintAsset: false,
-                              index: idx
-                            })}
-                            className="inline-block h-8 w-8 rounded-lg ring-2 ring-background overflow-hidden cursor-pointer hover:scale-110 hover:z-10 transition-transform shadow-md bg-black/40"
-                            title="Klik untuk pratinjau foto"
-                          >
-                            <img 
-                              src={photo} 
-                              alt="Foto Sesi" 
-                              className="w-full h-full object-cover"
-                              referrerPolicy="no-referrer"
-                              onError={(e) => {
-                                (e.target as HTMLElement).style.display = 'none';
-                              }}
-                            />
-                          </div>
-                        ))}
-                        {(session.photos?.length || 0) > 3 && (
-                          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-foreground/10 text-[10px] font-bold text-muted ring-2 ring-background">
-                            +{(session.photos?.length || 0) - 3}
-                          </div>
-                        )}
-                        {(!session.photos || session.photos.length === 0) && (
-                          <span className="text-xs text-muted font-medium italic">Tidak ada foto</span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-6 py-4">
-                      <span className="text-sm font-bold text-foreground">
-                        Rp {(session.amount || 0).toLocaleString('id-ID')}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4">
-                      <div className={cn(
-                        "flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-widest px-3 py-1 rounded-full w-fit",
-                        session.status === 'Success' ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20" : 
-                        session.status?.startsWith('Failed') ? "bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20" : 
-                        "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
-                      )}>
-                        {session.status === 'Success' ? <CheckCircle2 className="w-3 h-3" /> : 
-                         session.status?.startsWith('Failed') ? <AlertCircle className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
-                        <span>{session.status || 'unknown'}</span>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 text-right">
-                      <div className="flex justify-end gap-1.5">
-                        <button 
-                          onClick={() => { setSelectedSession(session); setResendEmail(''); }}
-                          className="p-2 hover:bg-primary/10 rounded-lg transition-all text-muted hover:text-primary cursor-pointer"
-                          title="Lihat Detail Sesi"
-                        >
-                          <ExternalLink className="w-4 h-4" />
-                        </button>
-                        <button 
-                          onClick={() => downloadSessionPhotos(session.photos, session.id)}
-                          className="p-2 hover:bg-primary/10 rounded-lg transition-all text-muted hover:text-primary cursor-pointer"
-                          title="Unduh Semua Foto"
-                        >
-                          <Download className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-
-                {!loading && filteredSessions.length === 0 && (
-                  <tr>
-                    <td colSpan={8} className="px-6 py-12 text-center text-muted font-bold">
-                      <div className="max-w-sm mx-auto space-y-2">
-                        <ImageIcon className="w-8 h-8 text-muted/50 mx-auto" />
-                        <p className="text-sm font-bold uppercase tracking-wider">Tidak ada sesi yang cocok</p>
-                        <p className="text-xs text-muted">Cobalah menyesuaikan kata kunci pencarian, filter kiosk, atau rentang tanggal.</p>
-                      </div>
-                    </td>
-                  </tr>
-                )}
-
-                {loading && (
-                  <tr>
-                    <td colSpan={8} className="px-6 py-12 text-center text-muted font-bold">
-                      <div className="flex items-center justify-center gap-2">
-                        <RefreshCw className="w-5 h-5 animate-spin text-primary" />
-                        <span>Memuat daftar sesi...</span>
-                      </div>
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
+              )}
+            </tbody>
+          </table>
         </div>
-      ) : (
-        /* Photo Gallery View */
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
-          {paginatedSessions.map((session) => {
-            const { framePhoto, singlePhotos } = categorizeSessionPhotos(session.photos);
-            const mainPhoto = framePhoto || singlePhotos[0];
-
-            return (
-              <div 
-                key={session.id}
-                className="glass-panel border-primary/20 rounded-2xl overflow-hidden hover:border-primary/50 transition-all group flex flex-col justify-between"
-              >
-                <div className="relative aspect-[3/4] bg-black/40 overflow-hidden cursor-pointer"
-                  onClick={() => { setSelectedSession(session); setResendEmail(''); }}
-                >
-                  {mainPhoto ? (
-                    <img 
-                      src={mainPhoto.resolvedUrl} 
-                      alt={`Sesi ${session.id}`} 
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      referrerPolicy="no-referrer"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-muted text-xs font-bold">
-                      Tidak ada foto
-                    </div>
-                  )}
-
-                  {/* Badges on top */}
-                  <div className="absolute top-3 left-3 flex flex-wrap gap-1.5">
-                    <span className="font-mono text-[10px] font-black bg-black/70 backdrop-blur-md text-primary px-2 py-0.5 rounded-lg border border-primary/20">
-                      {session.id}
-                    </span>
-                    {framePhoto && (
-                      <span className="text-[9px] font-bold bg-indigo-500/80 text-white px-1.5 py-0.5 rounded-md backdrop-blur-sm">
-                        Framed
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="absolute top-3 right-3">
-                    <span className={cn(
-                      "text-[9px] font-extrabold px-2 py-0.5 rounded-full uppercase tracking-wider backdrop-blur-md",
-                      session.status === 'Success' ? "bg-emerald-500/80 text-white" : "bg-red-500/80 text-white"
-                    )}>
-                      {session.status}
-                    </span>
-                  </div>
-
-                  {/* Overlay Action */}
-                  <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
-                    <button 
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (mainPhoto) setPreviewPhoto(mainPhoto);
-                      }}
-                      className="p-2.5 rounded-xl bg-primary text-[#10172A] font-bold hover:scale-110 active:scale-95 transition-all"
-                      title="Pratinjau Foto Penuh"
-                    >
-                      <Eye className="w-4 h-4" />
-                    </button>
-                    <button 
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        downloadSessionPhotos(session.photos, session.id);
-                      }}
-                      className="p-2.5 rounded-xl bg-white/20 text-white hover:bg-white/30 backdrop-blur-md hover:scale-110 active:scale-95 transition-all"
-                      title="Unduh Foto Sesi"
-                    >
-                      <Download className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Card Info */}
-                <div className="p-4 space-y-2">
-                  <div className="flex justify-between items-start">
-                    <div>
-                      <h4 className="text-sm font-bold text-foreground truncate max-w-[150px]">{session.template}</h4>
-                      <p className="text-[11px] text-muted truncate">{session.kiosk_name}</p>
-                    </div>
-                    <span className="text-xs font-black text-foreground">
-                      Rp {(session.amount || 0).toLocaleString('id-ID')}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between text-[10px] text-muted pt-2 border-t border-primary/10">
-                    <span>{formatDateTime(session.timestamp)}</span>
-                    <span>{session.photos.length} file</span>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-
-          {!loading && filteredSessions.length === 0 && (
-            <div className="col-span-full py-16 text-center text-muted font-bold">
-              <ImageIcon className="w-10 h-10 text-muted/40 mx-auto mb-2" />
-              <p>Tidak ada foto yang sesuai dengan kriteria filter.</p>
+        {filtered.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-t border-primary/10 text-sm text-muted">
+            <label className="flex items-center gap-2">
+              Tampilkan
+              <select value={pageSize} onChange={e => setPageSize(Number(e.target.value))} className="bg-foreground/5 border border-line rounded-lg px-2 py-1 text-foreground outline-none cursor-pointer">
+                {[10, 25, 50].map(n => <option key={n} value={n} className="bg-background">{n}</option>)}
+              </select>
+              dari {filtered.length} sesi
+            </label>
+            <div className="flex items-center gap-2">
+              <button onClick={() => setPage(currentPage - 1)} disabled={currentPage === 1} aria-label="Halaman sebelumnya" className={iconButton}><ChevronLeft className="w-4 h-4" /></button>
+              <span className="tabular-nums">{currentPage} / {totalPages}</span>
+              <button onClick={() => setPage(currentPage + 1)} disabled={currentPage === totalPages} aria-label="Halaman berikutnya" className={iconButton}><ChevronRight className="w-4 h-4" /></button>
             </div>
-          )}
-        </div>
-      )}
-
-      {/* Pagination Footer */}
-      {filteredSessions.length > 0 && (
-        <div className="flex flex-col sm:flex-row justify-between items-center gap-4 text-xs font-medium text-muted pt-2">
-          <div className="flex items-center gap-2">
-            <span>Baris per halaman:</span>
-            <select
-              value={pageSize}
-              onChange={(e) => setPageSize(Number(e.target.value))}
-              className="bg-foreground/5 border border-primary/20 rounded-lg px-2 py-1 outline-none font-bold text-foreground cursor-pointer"
-            >
-              <option value={10}>10</option>
-              <option value={25}>25</option>
-              <option value={50}>50</option>
-            </select>
-            <span>
-              Menampilkan {Math.min((currentPage - 1) * pageSize + 1, filteredSessions.length)} - {Math.min(currentPage * pageSize, filteredSessions.length)} dari {filteredSessions.length} sesi
-            </span>
           </div>
+        )}
+      </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-              disabled={currentPage === 1}
-              className="p-2 glass-panel rounded-xl border-primary/20 text-foreground disabled:opacity-30 disabled:cursor-not-allowed hover:bg-foreground/5 transition-all"
-              title="Halaman Sebelumnya"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <span className="font-bold text-foreground">
-              Halaman {currentPage} dari {totalPages}
-            </span>
-            <button
-              onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-              disabled={currentPage === totalPages}
-              className="p-2 glass-panel rounded-xl border-primary/20 text-foreground disabled:opacity-30 disabled:cursor-not-allowed hover:bg-foreground/5 transition-all"
-              title="Halaman Berikutnya"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Session Details Modal */}
       {selectedSession && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-[#1E293B] border border-white/10 p-6 md:p-8 rounded-[2rem] w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl relative animate-in zoom-in-95 duration-200">
-            <button 
-              onClick={() => setSelectedSession(null)}
-              className="absolute top-6 right-6 p-2 bg-white/5 hover:bg-white/10 rounded-full transition-colors text-muted hover:text-white"
-            >
-              <X className="w-6 h-6" />
-            </button>
-
-            <div className="space-y-6">
-              <div>
-                <span className="text-[10px] font-black text-primary border border-primary/20 bg-primary/5 px-3 py-1 rounded-full uppercase tracking-widest">
-                  Detail Sesi Photobooth
-                </span>
-                <h3 className="text-3xl font-black tracking-tighter uppercase mt-3 text-foreground">{selectedSession.id}</h3>
-                <p className="text-xs text-muted font-bold">{formatDateTime(selectedSession.timestamp)}</p>
-              </div>
-
-              {/* Data Grid Sesi */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5 bg-black/20 p-5 rounded-2xl border border-white/5 text-xs">
-                <div>
-                  <span className="text-[9px] font-black text-muted uppercase tracking-widest block mb-0.5">Template Frame</span>
-                  <span className="font-bold text-foreground">{selectedSession.template || 'Default'}</span>
-                </div>
-                <div>
-                  <span className="text-[9px] font-black text-muted uppercase tracking-widest block mb-0.5">Nominal Transaksi</span>
-                  <span className="font-bold text-foreground">Rp {(selectedSession.amount || 0).toLocaleString('id-ID')}</span>
-                </div>
-                <div>
-                  <span className="text-[9px] font-black text-muted uppercase tracking-widest block mb-0.5">Status Pembayaran</span>
-                  {(() => {
-                    const ps = selectedSession.payment_status ? selectedSession.payment_status.toLowerCase() : undefined;
-                    if (ps === 'paid' || ps === 'success') {
-                      return <span className="font-bold text-emerald-400">Paid (Terverifikasi)</span>;
-                    }
-                    if (ps === 'pending') {
-                      return <span className="font-bold text-amber-400">Pending (Menunggu Bukti Bayar)</span>;
-                    }
-                    if (ps === 'failed') {
-                      return <span className="font-bold text-red-400">Failed (Pembayaran Ditolak)</span>;
-                    }
-                    if (ps === 'expired') {
-                      return <span className="font-bold text-muted">Expired (Batas Waktu Habis)</span>;
-                    }
-                    if (ps) {
-                      return <span className="font-bold text-amber-400">{selectedSession.payment_status}</span>;
-                    }
-                    return (
-                      <span className="font-bold text-amber-400/90 text-[10px] leading-tight block">
-                        Belum Terverifikasi / Status Pembayaran Tidak Tersedia
-                      </span>
-                    );
-                  })()}
-                </div>
-                <div>
-                  <span className="text-[9px] font-black text-muted uppercase tracking-widest block mb-0.5">Metode Bayar</span>
-                  <span className="font-bold text-foreground">QRIS / Dynamic Proof</span>
-                </div>
-                <div>
-                  <span className="text-[9px] font-black text-muted uppercase tracking-widest block mb-0.5">Referensi Transaksi</span>
-                  {selectedSession.transaction_code || selectedSession.transaction_id ? (
-                    <span className="font-mono font-bold text-foreground">
-                      {selectedSession.transaction_code || selectedSession.transaction_id}
-                    </span>
-                  ) : (
-                    <div className="flex flex-col">
-                      <span className="font-mono text-muted text-xs">US-TRX-{selectedSession.rawId || selectedSession.id.replace(/^#/, '')}</span>
-                      <span className="text-[8px] font-black uppercase tracking-wider text-amber-400 mt-0.5">
-                        (Referensi Simulasi)
-                      </span>
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <span className="text-[9px] font-black text-muted uppercase tracking-widest block mb-0.5">Kiosk Asal</span>
-                  <span className="font-bold text-foreground block truncate">{selectedSession.kiosk_name}</span>
-                  <span className="text-[9px] text-muted font-mono">{selectedSession.kiosk_id}</span>
-                </div>
-              </div>
-
-              {/* Foto-Foto Sesi */}
-              <div>
-                <div className="flex items-center justify-between mb-3">
-                  <h4 className="text-[11px] font-black uppercase tracking-widest text-muted">
-                    Foto Jepretan Pelanggan ({selectedSession.photos?.length || 0})
-                  </h4>
-                  {selectedSession.photos?.length > 0 && (
-                    <button
-                      onClick={() => downloadSessionPhotos(selectedSession.photos, selectedSession.id)}
-                      className="text-xs font-bold text-primary hover:underline flex items-center gap-1 cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5" /> Unduh Semua
-                    </button>
-                  )}
-                </div>
-
-                {/* Frame Result jika ada */}
-                {selectedPhotosCategorized.framePhoto && (
-                  <div className="mb-4 p-3 bg-primary/5 border border-primary/20 rounded-2xl">
-                    <span className="text-[10px] font-black text-primary uppercase tracking-widest block mb-2">
-                      Hasil Frame (Foto Akhir)
-                    </span>
-                    <div className="relative aspect-[3/2] max-w-sm rounded-xl overflow-hidden bg-black/40 group">
-                      <img 
-                        src={selectedPhotosCategorized.framePhoto.resolvedUrl} 
-                        alt="Foto Frame" 
-                        className="w-full h-full object-contain"
-                        referrerPolicy="no-referrer"
-                      />
-                      <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
-                        <button 
-                          onClick={() => setPreviewPhoto(selectedPhotosCategorized.framePhoto!)}
-                          className="p-2 rounded-lg bg-primary text-[#10172A] font-bold"
-                          title="Perbesar"
-                        >
-                          <Eye className="w-4 h-4" />
-                        </button>
-                        <button 
-                          onClick={() => downloadUrl(selectedPhotosCategorized.framePhoto!.url, `frame-${selectedSession.rawId}.jpg`)}
-                          className="p-2 rounded-lg bg-white/20 text-white backdrop-blur-md"
-                          title="Unduh"
-                        >
-                          <Download className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Raw Single Photos Grid */}
-                {selectedPhotosCategorized.singlePhotos.length > 0 && (
-                  <div>
-                    <span className="text-[10px] font-black text-muted uppercase tracking-widest block mb-2">
-                      Jepretan Satuan (Mentah)
-                    </span>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                      {selectedPhotosCategorized.singlePhotos.map((photo, idx) => (
-                        <div key={idx} className="relative group overflow-hidden rounded-xl border border-white/5 bg-black/30 aspect-[4/3]">
-                          <img 
-                            src={photo.resolvedUrl} 
-                            alt={`Capture ${idx + 1}`} 
-                            className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-300"
-                            referrerPolicy="no-referrer"
-                          />
-                          <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1.5">
-                            <button 
-                              onClick={() => setPreviewPhoto(photo)}
-                              className="p-1.5 rounded-lg bg-primary text-[#10172A]"
-                              title="Perbesar"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                            </button>
-                            <button 
-                              onClick={() => downloadUrl(photo.url, `session-${selectedSession.rawId}-shot-${idx + 1}.jpg`)}
-                              className="p-1.5 rounded-lg bg-white/20 text-white"
-                              title="Unduh"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {(!selectedSession.photos || selectedSession.photos.length === 0) && (
-                  <p className="text-xs text-muted italic">Tidak ada foto yang tersimpan pada sesi ini.</p>
-                )}
-              </div>
-
-              {/* Payment Verification Attempts Section (Read-Only) */}
-              <div className="pt-4 border-t border-white/5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-[11px] font-black uppercase tracking-widest text-muted flex items-center gap-2">
-                    <ShieldAlert className="w-3.5 h-3.5 text-primary" /> Verifikasi Pembayaran (Read-Only)
-                  </h4>
-                  <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-white/5 text-muted border border-white/10">
-                    Fail-Closed Safe
-                  </span>
-                </div>
-
-                {loadingAttempts && (
-                  <p className="text-xs text-muted font-bold py-2">Memeriksa catatan verifikasi bukti bayar...</p>
-                )}
-
-                {!loadingAttempts && verificationAttempts.length > 0 && (
-                  <div className="space-y-4">
-                    {verificationAttempts.map((att) => (
-                      <div key={att.id} className="p-4 bg-black/30 rounded-2xl border border-white/5 space-y-3 text-xs">
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-foreground">Percobaan #{att.attempt_number}</span>
-                          <span className={cn(
-                            "text-[10px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider",
-                            att.decision === 'verified' ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20" : "bg-red-500/10 text-red-400 border border-red-500/20"
-                          )}>
-                            {att.decision}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2 text-[11px]">
-                          <div>Nominal Target: <span className="font-bold">Rp {att.expected_amount.toLocaleString('id-ID')}</span></div>
-                          <div>Nominal Terbaca: <span className="font-bold">{att.extracted_amount ? `Rp ${att.extracted_amount.toLocaleString('id-ID')}` : '-'}</span></div>
-                          <div>Provider: <span className="font-bold">{att.provider_detected || '-'}</span></div>
-                          <div>Skor OCR: <span className="font-bold">{att.ocr_confidence ? `${Math.round(att.ocr_confidence * 100)}%` : '-'}</span></div>
-                          {att.screen_type && (
-                            <div className="col-span-2 text-[10px] text-muted">
-                              Tipe Tangkapan: <span className="font-mono text-foreground uppercase">{att.screen_type}</span>
-                            </div>
-                          )}
-                        </div>
-                        {att.reason_codes && att.reason_codes.length > 0 && (
-                          <div className="text-[10px] text-red-400 bg-red-500/5 p-2 rounded-lg border border-red-500/10">
-                            Alasan Penolakan: <span className="font-mono">{att.reason_codes.join(', ')}</span>
-                          </div>
-                        )}
-
-                        {/* Evidence Screenshot Preview */}
-                        <div className="space-y-1.5 border-t border-white/5 pt-2">
-                          <span className="text-[9px] font-black uppercase tracking-widest text-muted block">Bukti Pembayaran</span>
-                          <ProtectedEvidenceImage attemptId={att.id} />
-                        </div>
-
-                        {/* Disabled Manual Override Simulation (Admin Nadin Parity) */}
-                        {att.decision !== 'verified' && (
-                          <div className="space-y-2 bg-[#10172A] p-3 rounded-xl border border-white/5 mt-2">
-                            <div className="flex items-center justify-between">
-                              <label className="text-[9px] font-black text-muted uppercase tracking-widest block">Manual Override</label>
-                              <span className="text-[8px] font-black uppercase px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20">
-                                Mode Simulasi
-                              </span>
-                            </div>
-                            <input 
-                              type="text" 
-                              disabled
-                              placeholder="Alasan override manual dikunci..." 
-                              value=""
-                              className="w-full bg-black/20 border border-white/5 rounded-lg px-3 py-1.5 text-xs font-bold text-muted cursor-not-allowed opacity-60"
-                            />
-                            <div className="flex gap-2 justify-end">
-                              <button 
-                                disabled
-                                className="px-3 py-1.5 bg-red-500/10 text-red-400 border border-red-500/20 rounded-lg text-[9px] font-black uppercase tracking-wider cursor-not-allowed opacity-50"
-                                title="Mode Simulasi: Mutasi status pembayaran diblokir untuk keamanan produksi"
-                              >
-                                Reject Payment
-                              </button>
-                              <button 
-                                disabled
-                                className="px-3 py-1.5 bg-primary/40 text-[#10172A] rounded-lg text-[9px] font-black uppercase tracking-wider cursor-not-allowed opacity-50"
-                                title="Mode Simulasi: Mutasi status pembayaran diblokir untuk keamanan produksi"
-                              >
-                                Approve Payment
-                              </button>
-                            </div>
-                            <p className="text-[9px] text-muted italic">
-                              Mutasi status pembayaran dikunci (ENABLE_BACKEND_MUTATIONS = false).
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {!loadingAttempts && verificationAttempts.length === 0 && (
-                  <div className="p-3.5 rounded-xl bg-black/15 border border-dashed border-white/10 text-xs text-muted font-medium text-center">
-                    No payment verification logs for this session.
-                  </div>
-                )}
-              </div>
-
-              {/* Action Operations */}
-              <div className="pt-4 border-t border-white/5 space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {/* Resend Email Form */}
-                  <div className="space-y-2">
-                    <span className="text-[10px] font-black text-muted uppercase tracking-widest flex items-center gap-1.5">
-                      <Mail className="w-3.5 h-3.5 text-primary" /> Kirim Ulang Salinan Digital
-                    </span>
-                    <form onSubmit={handleSendEmail} className="flex gap-2">
-                      <input 
-                        type="email"
-                        placeholder="email.pelanggan@example.com"
-                        value={resendEmail}
-                        onChange={(e) => setResendEmail(e.target.value)}
-                        className="flex-1 bg-black/20 border border-white/10 rounded-xl px-3 py-2 text-xs outline-none focus:border-primary/40 font-medium"
-                      />
-                      <button 
-                        type="submit"
-                        disabled={sendingEmail}
-                        className="px-4 py-2 bg-primary text-[#10172A] rounded-xl text-[10px] font-black uppercase tracking-widest cursor-pointer hover:opacity-90 disabled:opacity-50"
-                      >
-                        Kirim
-                      </button>
-                    </form>
-                  </div>
-
-                  {/* Trigger Reprint */}
-                  <div className="space-y-2">
-                    <span className="text-[10px] font-black text-muted uppercase tracking-widest flex items-center gap-1.5">
-                      <Printer className="w-3.5 h-3.5 text-amber-400" /> Operasi Cetak Ulang Kiosk
-                    </span>
-                    <button 
-                      onClick={() => handlePrintCommand(selectedSession)}
-                      className="w-full py-2 bg-white/5 hover:bg-white/10 border border-white/5 hover:border-primary/20 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all flex items-center justify-center gap-2 cursor-pointer text-foreground"
-                    >
-                      <Printer className="w-3.5 h-3.5" /> Picu Cetak Ulang di Kiosk
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+        <SessionDetail key={selectedSession.id} selectedSession={selectedSession} isLive={isLive} onClose={() => setSelectedId(null)} onChanged={refreshSessions} />
       )}
-
-      {/* High-Resolution Photo Lightbox Preview Modal */}
-      {previewPhoto && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/90 backdrop-blur-md animate-in fade-in duration-200">
-          <div className="relative max-w-4xl w-full max-h-[90vh] flex flex-col items-center">
-            <button 
-              onClick={() => setPreviewPhoto(null)}
-              className="absolute -top-12 right-0 p-2 text-white/70 hover:text-white transition-colors"
-              title="Tutup Pratinjau (ESC)"
-            >
-              <X className="w-8 h-8" />
-            </button>
-
-            <div className="relative rounded-2xl overflow-hidden bg-black/60 shadow-2xl max-h-[75vh] flex items-center justify-center border border-white/10">
-              <img 
-                src={previewPhoto.resolvedUrl} 
-                alt={previewPhoto.filename} 
-                className="max-h-[75vh] w-auto object-contain"
-                referrerPolicy="no-referrer"
-              />
-            </div>
-
-            <div className="mt-4 flex items-center justify-between w-full text-xs text-white/70 px-2">
-              <div className="flex items-center gap-3">
-                <span className="font-mono font-bold">{previewPhoto.filename}</span>
-                <span className={cn(
-                  "px-2 py-0.5 rounded-full text-[9px] font-bold uppercase",
-                  previewPhoto.isFrame ? "bg-indigo-500/20 text-indigo-400 border border-indigo-500/30" : "bg-white/10 text-white/80"
-                )}>
-                  {previewPhoto.isFrame ? "Foto Frame (Hasil Akhir)" : "Foto Jepretan Satuan"}
-                </span>
-              </div>
-
-              <button
-                onClick={() => downloadUrl(previewPhoto.url, previewPhoto.filename)}
-                className="px-4 py-2 bg-primary text-[#10172A] rounded-xl font-bold flex items-center gap-2 hover:opacity-90 cursor-pointer text-xs"
-              >
-                <Download className="w-4 h-4" /> Unduh Foto
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {retentionOpen && <RetentionDialog sessions={sessions} onClose={() => setRetentionOpen(false)} />}
     </div>
   );
 };
 
-const ProtectedEvidenceImage: React.FC<{ attemptId: string }> = ({ attemptId }) => {
-  const [src, setSrc] = React.useState<string>('');
-  const [loading, setLoading] = React.useState(true);
+interface SessionDetailProps {
+  selectedSession: SessionItem;
+  isLive: boolean;
+  onClose: () => void;
+  onChanged: () => void;
+}
 
-  React.useEffect(() => {
+const SessionDetail: React.FC<SessionDetailProps> = ({ selectedSession, isLive, onClose, onChanged }) => {
+  const photos = useMemo(() => {
+    const { framePhoto, singlePhotos } = categorizeSessionPhotos(selectedSession.photos);
+    return framePhoto ? [framePhoto, ...singlePhotos] : singlePhotos;
+  }, [selectedSession.photos]);
+  const sessionCode = selectedSession.session_code || selectedSession.rawId;
+  const [attempts, setAttempts] = useState<PaymentVerificationAttempt[]>([]);
+  const [attemptsState, setAttemptsState] = useState<'loading' | 'ready' | 'error'>('loading');
+
+  const loadAttempts = useCallback(async () => {
+    setAttemptsState('loading');
+    try {
+      setAttempts(await fetchPaymentVerificationAttempts(sessionCode));
+      setAttemptsState('ready');
+    } catch {
+      setAttemptsState('error');
+    }
+  }, [sessionCode]);
+  useEffect(() => { loadAttempts(); }, [loadAttempts]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const reference = selectedSession.transaction_code || selectedSession.transaction_id;
+  const downloadPage = `${publicAssetOrigin()}/download/${encodeURIComponent(sessionCode)}`;
+  const knownPayment = selectedSession.payment_status && selectedSession.payment_status !== 'unknown';
+
+  const rows: [string, React.ReactNode][] = [
+    ['Kiosk Asal', selectedSession.kiosk_name],
+    ['Frame', selectedSession.template],
+    ['Paket', selectedSession.package_type ? PACKAGE_LABEL[selectedSession.package_type] || selectedSession.package_type : '–'],
+    ['Nominal Transaksi', rupiah(selectedSession.amount)],
+    ['Status Pembayaran', knownPayment
+      ? <Badge map={PAYMENT_STATUS} value={selectedSession.payment_status} fallback={String(selectedSession.payment_status)} />
+      : 'Belum Terverifikasi / Status Pembayaran Tidak Tersedia'],
+    ['Metode Bayar', selectedSession.payment_method === 'manual_override' ? 'Disetujui manual' : selectedSession.payment_method || (isLive ? '–' : 'QRIS')],
+    ['Referensi Transaksi', reference || (isLive ? '–' : `US-TRX-${selectedSession.rawId} (Referensi Simulasi)`)],
+    ['Selesai', formatDateTime(selectedSession.ended_at)],
+  ];
+
+  return (
+    <div className="fixed inset-0 !m-0 z-50 flex items-center justify-center p-4 bg-navy/65 backdrop-blur-sm" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Detail sesi ${selectedSession.id}`}
+        onClick={e => e.stopPropagation()}
+        className="relative w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-3xl border border-line bg-card p-6 md:p-8 shadow-soft space-y-7 animate-in zoom-in-95 duration-200"
+      >
+        <button onClick={onClose} autoFocus aria-label="Tutup" className="absolute top-6 right-6 p-2 bg-well hover:bg-baby/50 rounded-full transition-colors text-muted hover:text-foreground cursor-pointer"><X className="w-6 h-6" /></button>
+
+        <div className="pr-14">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-bold text-primary border border-primary/20 bg-sky/5 px-3 py-1 rounded-full">Detail sesi</span>
+            <StatusPill value={selectedSession.status} />
+          </div>
+          <h2 className="text-3xl font-semibold mt-3 text-foreground break-all">{selectedSession.id}</h2>
+          <p className="text-sm text-muted font-medium">{formatDateTime(selectedSession.timestamp)}</p>
+        </div>
+
+        <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-5 bg-well p-6 rounded-2xl border border-line">
+          {rows.map(([label, value]) => (
+            <div key={label} className="min-w-0">
+              <dt className="text-xs text-muted mb-1">{label}</dt>
+              <dd className="text-sm font-bold text-foreground break-words">{value}</dd>
+            </div>
+          ))}
+        </dl>
+
+        <section>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+            <h3 className="font-bold text-foreground">Hasil foto</h3>
+            {photos.length > 0 && (
+              <div className="flex flex-wrap gap-4 text-sm font-bold text-primary">
+                {isLive && (
+                  <>
+                    <button
+                      onClick={() => navigator.clipboard.writeText(downloadPage).then(
+                        () => toast.success('Tautan disalin. Kirimkan ke pelanggan.'),
+                        () => toast.error('Tautan gagal disalin.')
+                      )}
+                      className="flex items-center gap-1.5 hover:underline cursor-pointer"
+                    >
+                      <Copy className="w-4 h-4" /> Salin tautan
+                    </button>
+                    <a href={downloadPage} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 hover:underline"><ExternalLink className="w-4 h-4" /> Halaman pelanggan</a>
+                  </>
+                )}
+                <button onClick={() => saveSessionPhotos(selectedSession)} className="flex items-center gap-1.5 hover:underline cursor-pointer"><Download className="w-4 h-4" /> Unduh semua</button>
+              </div>
+            )}
+          </div>
+          {photos.length > 0 ? (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              {photos.map((photo, index) => (
+                <figure key={photo.url} className={cn('relative group overflow-hidden rounded-2xl border bg-well', photo.isFrame ? 'row-span-2 border-primary/40' : 'border-line')}>
+                  <a href={photo.resolvedUrl} target="_blank" rel="noreferrer" title="Buka ukuran penuh" className="block h-full">
+                    <Photo src={photo.resolvedUrl} alt={photo.isFrame ? 'Hasil frame' : `Jepretan ${index}`} className={cn('w-full h-full transition-transform group-hover:scale-105 duration-300', photo.isFrame ? 'object-contain min-h-56 max-h-96' : 'object-cover aspect-[4/3]')} />
+                  </a>
+                  <figcaption className="absolute left-2.5 top-2.5 px-2 py-0.5 rounded-full bg-navy/65 text-xs text-white pointer-events-none">{photo.isFrame ? 'Hasil frame' : `Foto ${index}`}</figcaption>
+                  <button
+                    onClick={async () => {
+                      const extension = photo.filename.match(/\.\w+$/)?.[0] || '.jpg';
+                      if (!(await savePhoto(photo, `sesi-${selectedSession.rawId}-${index + 1}${extension}`))) toast.error('Foto gagal diunduh.');
+                    }}
+                    title="Unduh foto ini"
+                    aria-label={`Unduh ${photo.isFrame ? 'hasil frame' : `foto ${index}`}`}
+                    className="absolute bottom-2.5 right-2.5 p-2 bg-navy/65 rounded-xl text-primary border border-primary/20 hover:scale-110 transition-all opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                  </button>
+                </figure>
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-dashed border-line bg-well px-4 py-10 text-center text-sm font-medium text-muted">Belum ada foto untuk sesi ini.</div>
+          )}
+        </section>
+
+        <section>
+          <h3 className="font-bold text-foreground mb-3">{isLive ? 'Bukti pembayaran' : 'Verifikasi Pembayaran (Read-Only)'}</h3>
+          {attemptsState === 'loading' && <p className="text-sm text-muted">Memuat bukti…</p>}
+          {attemptsState === 'error' && (
+            <p className="text-sm text-red-700">Bukti gagal dimuat. <button onClick={loadAttempts} className="underline cursor-pointer">Coba lagi</button></p>
+          )}
+          {attemptsState === 'ready' && attempts.length === 0 && (
+            <div className="rounded-2xl border border-dashed border-line bg-well px-4 py-6 text-center text-sm font-medium text-muted">Tidak ada bukti bayar yang perlu diperiksa.</div>
+          )}
+          <div className="space-y-4">
+            {attemptsState === 'ready' && attempts.map(attempt => (
+              <AttemptCard key={attempt.id} attempt={attempt} isLive={isLive} settled={selectedSession.payment_status === 'paid'} onDecided={() => { loadAttempts(); onChanged(); }} />
+            ))}
+          </div>
+        </section>
+
+        {isLive && photos.length > 0 && <SessionActions session={selectedSession} sessionCode={sessionCode} />}
+      </div>
+    </div>
+  );
+};
+
+const PRINT_POLL_MS = 2000;
+// Server menandai cetakan gagal setelah 60 detik tanpa kabar dari kiosk.
+const PRINT_POLL_LIMIT = 35;
+
+const SessionActions: React.FC<{ session: SessionItem; sessionCode: string }> = ({ session, sessionCode }) => {
+  const [email, setEmail] = useState('');
+  const [sending, setSending] = useState(false);
+  const [printing, setPrinting] = useState(false);
+
+  const printBlocked = session.package_type === 'digital'
+    ? 'Paket digital tidak termasuk cetak.'
+    : session.payment_status !== 'paid' ? 'Sesi belum lunas, jadi belum bisa dicetak.' : '';
+
+  const sendEmail = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setSending(true);
+    try {
+      await sendSessionEmail(sessionCode, email.trim());
+      toast.success(`Foto dikirim ke ${email.trim()}.`);
+      setEmail('');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || err?.message || 'Email gagal dikirim.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const reprint = async () => {
+    setPrinting(true);
+    const toastId = toast.loading('Mengirim perintah ke printer kiosk…');
+    try {
+      const job = await reprintSession(sessionCode);
+      let result: PrintJobStatus = job;
+      for (let i = 0; i < PRINT_POLL_LIMIT && !['success', 'failed'].includes(result.status); i += 1) {
+        await new Promise(resolve => setTimeout(resolve, PRINT_POLL_MS));
+        result = await fetchPrintJob(sessionCode, job.job_id);
+      }
+      if (result.status === 'success') toast.success(`Foto ${session.id} selesai dicetak di ${session.kiosk_name}.`, { id: toastId });
+      else toast.error(result.status === 'failed' ? `Cetak gagal: ${result.error_message || 'printer tidak merespons.'}` : 'Kiosk belum melaporkan hasil cetak.', { id: toastId });
+    } catch (err: any) {
+      const offline = err?.response?.data?.error_code === 'KIOSK_OFFLINE';
+      toast.error(offline ? `${session.kiosk_name} sedang offline, jadi foto belum bisa dicetak.` : err?.response?.data?.message || err?.message || 'Perintah cetak gagal dikirim.', { id: toastId });
+    } finally {
+      setPrinting(false);
+    }
+  };
+
+  return (
+    <section className="pt-6 border-t border-line grid sm:grid-cols-2 gap-6">
+      <form onSubmit={sendEmail} className="space-y-3">
+        <label htmlFor="email-sesi" className="text-sm font-bold text-foreground flex items-center gap-2"><Mail className="w-4 h-4 text-primary" /> Kirim ulang lewat email</label>
+        <div className="flex gap-2">
+          <input id="email-sesi" type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="nama@email.com" className={cn(fieldClass, 'flex-1 min-w-0')} />
+          <button type="submit" disabled={sending} className="px-4 rounded-xl bg-primary text-primary-foreground text-sm font-bold hover:brightness-110 cursor-pointer disabled:opacity-50">{sending ? 'Mengirim…' : 'Kirim'}</button>
+        </div>
+      </form>
+      <div className="space-y-3">
+        <p className="text-sm font-bold text-foreground flex items-center gap-2"><Printer className="w-4 h-4 text-primary" /> Cetak ulang di kiosk</p>
+        <button onClick={reprint} disabled={printing || Boolean(printBlocked)} className="w-full py-2.5 bg-well hover:bg-baby/50 border border-line hover:border-primary/30 rounded-xl text-sm font-bold text-foreground transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
+          {printing ? 'Mencetak…' : 'Cetak 1 lembar'}
+        </button>
+        {printBlocked && <p className="text-xs text-muted">{printBlocked}</p>}
+      </div>
+    </section>
+  );
+};
+
+const AttemptCard: React.FC<{ attempt: PaymentVerificationAttempt; isLive: boolean; settled: boolean; onDecided: () => void }> = ({ attempt, isLive, settled, onDecided }) => {
+  const [reason, setReason] = useState('');
+  const [pending, setPending] = useState<'approve' | 'reject' | null>(null);
+  const [saving, setSaving] = useState(false);
+  const verified = attempt.decision === 'verified';
+  const reasonId = `alasan-${attempt.id}`;
+
+  const decide = async () => {
+    if (!pending) return;
+    const action = pending;
+    setPending(null);
+    setSaving(true);
+    try {
+      await overridePaymentAttempt(attempt.id, action, reason);
+      toast.success(action === 'approve' ? 'Pembayaran disetujui.' : 'Pembayaran ditolak.');
+      onDecided();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || err?.message || 'Keputusan gagal disimpan.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <article className="rounded-xl bg-well border border-line p-4 space-y-3 text-sm">
+      <div className="flex items-center justify-between">
+        <span className="font-semibold text-foreground">Percobaan {attempt.attempt_number}</span>
+        <span className={cn('px-2.5 py-1 rounded-full text-xs font-medium', verified ? 'bg-emerald-500/15 text-emerald-700' : attempt.decision === 'rejected' ? 'bg-red-500/15 text-red-700' : 'bg-amber-500/15 text-amber-800')}>
+          {verified ? 'Terverifikasi' : attempt.decision === 'rejected' ? 'Ditolak' : 'Perlu diperiksa'}
+        </span>
+      </div>
+      <ProtectedEvidenceImage attemptId={attempt.id} />
+      <dl className="grid grid-cols-2 gap-2 text-muted">
+        <div>Tagihan <b className="block text-foreground">{rupiah(attempt.expected_amount)}</b></div>
+        <div>Terbaca <b className={cn('block', attempt.extracted_amount && attempt.extracted_amount !== attempt.expected_amount ? 'text-red-700' : 'text-foreground')}>{attempt.extracted_amount ? rupiah(attempt.extracted_amount) : '–'}</b></div>
+        <div>Aplikasi bayar <b className="block text-foreground">{attempt.provider_detected || '–'}</b></div>
+        <div>Keyakinan baca <b className="block text-foreground">{attempt.ocr_confidence ? `${Math.round(attempt.ocr_confidence * 100)}%` : '–'}</b></div>
+      </dl>
+      {attempt.reason_codes?.length > 0 && <p className="text-xs text-red-700 bg-red-500/10 rounded-lg px-3 py-2 break-words">Catatan sistem: {attempt.reason_codes.join(', ')}</p>}
+
+      {!verified && !settled && (isLive ? (
+        <div className="space-y-2 pt-3 border-t border-line">
+          <label htmlFor={reasonId} className="text-foreground">Alasan keputusan</label>
+          <input id={reasonId} value={reason} onChange={e => setReason(e.target.value)} maxLength={50} placeholder="Contoh: dana sudah masuk di mutasi" className={cn(fieldClass, 'w-full')} />
+          <div className="flex gap-2">
+            <button onClick={() => setPending('reject')} disabled={!reason.trim() || saving} className="flex-1 py-2.5 rounded-xl bg-red-500/15 text-red-700 font-semibold hover:bg-red-500/25 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">Tolak</button>
+            <button onClick={() => setPending('approve')} disabled={!reason.trim() || saving} className="flex-1 py-2.5 rounded-xl bg-emerald-500 text-primary-foreground font-bold hover:brightness-110 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">Setujui</button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-2 pt-3 border-t border-line">
+          <div className="flex gap-2">
+            <button disabled className="flex-1 py-2 rounded-xl bg-red-500/15 text-red-700 cursor-not-allowed opacity-50">Reject Payment</button>
+            <button disabled className="flex-1 py-2 rounded-xl bg-sky/40 text-primary-foreground cursor-not-allowed opacity-50">Approve Payment</button>
+          </div>
+          <p className="text-xs text-muted">Keputusan pembayaran dikunci di mode contoh (ENABLE_BACKEND_MUTATIONS = false).</p>
+        </div>
+      ))}
+
+      {pending && (
+        <ConfirmDialog
+          title={pending === 'approve' ? 'Setujui pembayaran ini?' : 'Tolak pembayaran ini?'}
+          message={pending === 'approve'
+            ? `Sesi akan tercatat lunas sebesar ${rupiah(attempt.expected_amount)}. Pastikan dananya benar-benar masuk.`
+            : 'Sesi akan tercatat ditolak dan pelanggan tidak bisa melanjutkan.'}
+          confirmLabel={pending === 'approve' ? 'Setujui' : 'Tolak'}
+          onConfirm={decide}
+          onCancel={() => setPending(null)}
+        />
+      )}
+    </article>
+  );
+};
+
+/** Gambar bukti butuh token login, jadi diambil lewat API lalu ditampilkan sebagai blob. */
+const ProtectedEvidenceImage: React.FC<{ attemptId: string }> = ({ attemptId }) => {
+  const [src, setSrc] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
     let active = true;
     let objectUrl = '';
     api.get(`/admin/payment-verifications/attempts/${attemptId}/evidence`, { responseType: 'blob' })
       .then(res => {
-        if (active && res.data) {
-          objectUrl = URL.createObjectURL(res.data);
-          setSrc(objectUrl);
-        }
+        if (!active) return;
+        objectUrl = URL.createObjectURL(res.data);
+        setSrc(objectUrl);
       })
-      .catch(() => {
-        if (active) setSrc('');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
+      .catch(() => {})
+      .finally(() => active && setLoading(false));
     return () => {
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [attemptId]);
 
-  if (loading) return <div className="h-28 bg-black/20 rounded-xl flex items-center justify-center text-xs text-muted">Memuat bukti transfer...</div>;
-  if (!src) return <div className="p-3 bg-black/20 rounded-xl text-center text-xs text-muted border border-white/5">Bukti transfer tersimpan aman di direktori privat server.</div>;
-
-  return (
-    <img 
-      src={src} 
-      alt="Bukti Transfer" 
-      className="w-full h-auto rounded-xl border border-white/10 max-h-56 object-contain mx-auto bg-black/40" 
-    />
-  );
+  if (!src) {
+    return <div className="rounded-lg bg-well px-3 py-5 text-center text-muted">{loading ? 'Memuat gambar…' : 'Gambar bukti tidak tersedia atau sudah dihapus.'}</div>;
+  }
+  return <a href={src} target="_blank" rel="noreferrer"><img src={src} alt="Bukti pembayaran" className="w-full max-h-64 object-contain rounded-lg bg-well" /></a>;
 };
 
+const RETENTION_OPTIONS = [0, 1, 2, 3, 6, 12];
+
+const RetentionDialog: React.FC<{ sessions: SessionItem[]; onClose: () => void }> = ({ sessions, onClose }) => {
+  const [saved, setSaved] = useState<number | null>(null);
+  const [months, setMonths] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api.get('/admin/settings')
+      .then(res => {
+        const value = Number(res.data?.data?.session_retention_months);
+        if (!active) return;
+        if (!Number.isInteger(value)) { setFailed(true); return; }
+        setSaved(value);
+        setMonths(value);
+      })
+      .catch(() => active && setFailed(true));
+    return () => { active = false; };
+  }, []);
+
+  const affected = useMemo(() => {
+    if (!months) return 0;
+    const cutoff = new Date();
+    cutoff.setMonth(cutoff.getMonth() - months);
+    return sessions.filter(s => new Date(s.timestamp) < cutoff).length;
+  }, [months, sessions]);
+
+  const save = async () => {
+    setConfirming(false);
+    setSaving(true);
+    try {
+      assertTemplateMutationAllowed(api.defaults.baseURL || '');
+      await api.put('/admin/settings', { session_retention_months: months });
+      toast.success(months ? `Sesi lebih dari ${months} bulan akan dihapus otomatis.` : 'Hapus otomatis dimatikan.');
+      onClose();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Pengaturan gagal disimpan.');
+      setSaving(false);
+    }
+  };
+
+  // Memperpendek masa simpan bisa menghapus foto, jadi minta konfirmasi.
+  const isRiskier = saved !== null && months > 0 && (saved === 0 || months < saved);
+
+  return (
+    <div className="fixed inset-0 !m-0 z-50 bg-navy/65 flex items-center justify-center p-4" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label="Hapus otomatis" onClick={e => e.stopPropagation()} className="w-full max-w-md rounded-2xl border border-line bg-card p-6 shadow-soft space-y-4">
+        <div>
+          <h2 className="text-lg font-bold text-foreground">Hapus sesi lama otomatis</h2>
+          <p className="text-sm text-muted mt-1">Sesi beserta fotonya dihapus permanen setelah melewati masa simpan.</p>
+        </div>
+        {failed ? (
+          <p className="text-sm text-red-700">Pengaturan masa simpan gagal dimuat.</p>
+        ) : (
+          <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Masa simpan">
+            {RETENTION_OPTIONS.map(option => (
+              <button
+                key={option}
+                role="radio"
+                aria-checked={months === option}
+                disabled={saved === null}
+                onClick={() => setMonths(option)}
+                className={cn('py-3 rounded-xl text-sm cursor-pointer disabled:opacity-40', months === option ? 'bg-primary text-primary-foreground font-bold' : 'bg-well text-foreground hover:bg-baby/50')}
+              >
+                {option === 0 ? 'Simpan terus' : `${option} bulan`}
+              </button>
+            ))}
+          </div>
+        )}
+        {affected > 0 && <p className="text-sm text-red-700 bg-red-500/10 rounded-lg px-3 py-2">{affected} sesi saat ini sudah melewati batas {months} bulan dan akan ikut terhapus.</p>}
+        <div className="flex justify-end gap-2">
+          <button onClick={onClose} className="px-4 py-2.5 rounded-xl text-sm text-foreground hover:bg-baby/50 cursor-pointer">Batal</button>
+          <button
+            onClick={() => (isRiskier ? setConfirming(true) : save())}
+            disabled={saved === null || months === saved || saving}
+            className="px-5 py-2.5 rounded-xl text-sm font-bold bg-primary text-primary-foreground cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {saving ? 'Menyimpan…' : 'Simpan'}
+          </button>
+        </div>
+      </div>
+      {confirming && (
+        <div onClick={e => e.stopPropagation()}><ConfirmDialog
+          title={`Hapus sesi lebih dari ${months} bulan?`}
+          message="Foto dan data sesi yang terhapus tidak bisa dikembalikan. Ini berlaku untuk semua kiosk."
+          confirmLabel="Ya, aktifkan"
+          onConfirm={save}
+          onCancel={() => setConfirming(false)}
+        /></div>
+      )}
+    </div>
+  );
+};

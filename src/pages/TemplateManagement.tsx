@@ -1,49 +1,52 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import {
-  Plus,
-  Search,
-  LayoutTemplate,
-  ImageIcon,
-  Sparkles,
-  Loader2,
-  Layers,
-  Upload,
-  Lock,
-  Trash2
-} from 'lucide-react';
+import { AlertTriangle, ChevronDown, Download, ImageIcon, Images, Loader2, Pencil, Plus, Printer, Search, Upload } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { useTemplate, Template } from '../TemplateContext';
 import { toast } from 'sonner';
-import { motion, AnimatePresence } from 'motion/react';
-import { useNavigate } from 'react-router-dom';
-import {
-  LAYOUT_PRESETS,
-  LayoutPreset,
-  EVENT_CATEGORIES
-} from '../lib/layoutPresets';
-import {
-  CanvasFrameEditorModal,
-  LayoutTabIcon,
-  FrameCard
-} from '../components/CanvasFrameEditor';
+import { LAYOUT_PRESETS, LayoutPreset, EVENT_CATEGORIES } from '../lib/layoutPresets';
+import { CanvasFrameEditorModal, LayoutTabIcon, FrameCard } from '../components/CanvasFrameEditor';
 import {
   fetchCombinedAssets,
   uploadReusableAsset,
   deleteReusableAsset,
   ReusableAsset,
-  resolveAssetUrl,
-  validateAssetUpload,
   checkAssetUsageInTemplates
 } from '../lib/assets';
+import {
+  buildDuplicateTemplatePayload,
+  createTemplateAndResolveId,
+  deleteTemplateById,
+  isTemplateLiveMode,
+  updateLayoutPrices,
+  updateTemplate,
+} from '../lib/templates';
+import { STICKER_CATEGORIES, getStickerGroup } from '../lib/scrapbookStickers';
 import { StickerThumbnail } from '../components/StickerThumbnail';
 import { RemoveBgModal } from '../components/RemoveBgModal';
+import { TemplateCollection } from '../components/TemplateCollection';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { PhotoFilters } from './PhotoFilters';
-import { Camera } from 'lucide-react';
 import { getDataSourceMode, DataSourceMode } from '../lib/dataSourceConfig';
 
+const formatRupiah = (value: number | string) => `Rp${Number(value).toLocaleString('id-ID')}`;
+const isValidPrice = (value: string) => {
+  const amount = Number(value);
+  return Number.isSafeInteger(amount) && amount > 0 && amount <= 9999999999;
+};
+const READ_ONLY_MESSAGE = 'Mode simulasi: perubahan tidak disimpan ke server.';
+
+const tabClass = (active: boolean) =>
+  cn(
+    'pb-3 text-sm font-semibold border-b-2 -mb-px transition-colors cursor-pointer',
+    active ? 'border-primary text-primary' : 'border-transparent text-muted hover:text-foreground'
+  );
+const fieldClass =
+  'h-10 bg-well border border-line rounded-xl text-sm text-foreground placeholder:text-muted outline-none focus:border-primary/50';
+const primaryButtonClass =
+  'h-10 flex items-center justify-center gap-2 px-5 rounded-full btn-pop bg-primary text-primary-foreground text-sm font-bold whitespace-nowrap hover:bg-primary-hover transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed';
+
 export const TemplateManagement: React.FC = () => {
-  const navigate = useNavigate();
-  const { templates, loading, error, refreshTemplates } = useTemplate();
+  const { templates, loading, error, refreshTemplates, editTemplate, deleteTemplate } = useTemplate();
   const [dataSourceMode, setDataSourceModeState] = useState<DataSourceMode>(getDataSourceMode());
 
   useEffect(() => {
@@ -83,13 +86,26 @@ export const TemplateManagement: React.FC = () => {
   const [stickersList, setStickersList] = useState<ReusableAsset[]>([]);
   const [stickersLoading, setStickersLoading] = useState<boolean>(false);
   const [isAssetSubmitting, setIsAssetSubmitting] = useState<boolean>(false);
-  const [stickerFilterType, setStickerFilterType] = useState<string>('all');
+  const [stickerFilterType, setStickerFilterType] = useState<string>('Semua');
   const [stickerSearch, setStickerSearch] = useState<string>('');
   const stickerFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Background Removal Modal State (PNG Only)
   const [removeBgFile, setRemoveBgFile] = useState<File | null>(null);
   const [isRemoveBgOpen, setIsRemoveBgOpen] = useState<boolean>(false);
+
+  const liveMode = isTemplateLiveMode();
+  const [isCollectionOpen, setIsCollectionOpen] = useState<boolean>(false);
+  const pricePanelRef = useRef<HTMLDivElement | null>(null);
+  const [isPriceOpen, setIsPriceOpen] = useState<boolean>(false);
+  const [busyTemplateId, setBusyTemplateId] = useState<string | null>(null);
+  const [templateToDelete, setTemplateToDelete] = useState<Template | null>(null);
+  const [assetToDelete, setAssetToDelete] = useState<ReusableAsset | null>(null);
+
+  // Provider dimuat sebelum login, jadi ambil ulang daftar saat halaman dibuka
+  useEffect(() => {
+    refreshTemplates();
+  }, [refreshTemplates]);
 
   // Templates for Active Layout
   const templatesForLayout = useMemo(
@@ -187,7 +203,7 @@ export const TemplateManagement: React.FC = () => {
   };
 
   // Handler Hapus Aset dengan Pemblokiran Mutlak Fail-Closed (Safeguard Tahap 3G Final Safety Patch)
-  const handleDeleteAsset = async (asset: ReusableAsset) => {
+  const requestDeleteAsset = (asset: ReusableAsset) => {
     if (isAssetSubmitting) return;
 
     // 1. Audit dependensi aset dengan prinsip FAIL-CLOSED
@@ -219,16 +235,20 @@ export const TemplateManagement: React.FC = () => {
     }
 
     // 4. Jika data terverifikasi lengkap dan aset tidak digunakan sama sekali, minta konfirmasi pengguna
-    const confirmed = window.confirm(`Apakah Anda yakin ingin menghapus aset "${asset.name}"?`);
-    if (!confirmed) return;
+    setAssetToDelete(asset);
+  };
 
+  const confirmDeleteAsset = async () => {
+    const asset = assetToDelete;
+    if (!asset) return;
+    setAssetToDelete(null);
     setIsAssetSubmitting(true);
     try {
       const res = await deleteReusableAsset(asset.id, {
         templates,
         assetUrl: asset.url,
         resolvedUrl: asset.resolvedUrl,
-        isCompleteAndVerified,
+        isCompleteAndVerified: !loading && !error,
         isLoading: loading,
         hasError: Boolean(error),
       });
@@ -267,40 +287,95 @@ export const TemplateManagement: React.FC = () => {
     setIsEditorOpen(true);
   };
 
-  const handleDuplicateClick = (template: Template) => {
-    // Clone template locally and open editor with duplicated values
-    const duplicateData: Template = {
-      ...template,
-      id: `${template.id}-copy`,
-      name: `${template.name} (Copy)`,
-    };
-    setEditorTemplate(duplicateData);
-    setIsEditorOpen(true);
-    toast.info(`Duplikasi "${template.name}" dibuka di editor.`);
+  const errorMessage = (err: any, fallback: string) => err?.response?.data?.message || err?.message || fallback;
+
+  const handleDuplicateClick = async (template: Template) => {
+    if (!liveMode) return void toast.info(READ_ONLY_MESSAGE);
+    setBusyTemplateId(template.id);
+    try {
+      const payload = buildDuplicateTemplatePayload(template, {
+        digital: Number(layoutPrice),
+        print: Number(layoutPrintPrice),
+      });
+      const { draftFailed } = await createTemplateAndResolveId(payload);
+      await refreshTemplates();
+      if (draftFailed) toast.warning(`"${payload.name}" dibuat, tetapi masih aktif. Nonaktifkan secara manual.`);
+      else toast.success(`"${payload.name}" dibuat sebagai draft.`);
+    } catch (err) {
+      toast.error(errorMessage(err, 'Gagal menduplikat frame.'));
+    } finally {
+      setBusyTemplateId(null);
+    }
   };
 
   const handleDeleteClick = (template: Template) => {
-    toast.info(
-      'Operasi hapus frame ditangguhkan pada mode Read-Only untuk melindungi data server produksi.'
-    );
+    if (!liveMode) return void toast.info(READ_ONLY_MESSAGE);
+    setTemplateToDelete(template);
   };
 
-  const handleToggleActive = (template: Template) => {
-    toast.info(
-      `Pengubahan status aktif "${template.name}" ditangguhkan pada mode Read-Only (akan aktif pada Tahap 3).`
-    );
+  const confirmDeleteTemplate = async () => {
+    const template = templateToDelete;
+    if (!template) return;
+    setTemplateToDelete(null);
+    setBusyTemplateId(template.id);
+    try {
+      await deleteTemplateById(template.backendId);
+      await deleteTemplate(template.id);
+      toast.success(`"${template.name}" dihapus.`);
+    } catch (err) {
+      toast.error(errorMessage(err, 'Gagal menghapus frame.'));
+    } finally {
+      setBusyTemplateId(null);
+    }
   };
 
-  const handleSaveAllPrices = () => {
-    toast.info(
-      `Penyimpanan harga massal ke semua frame (${activePreset.label}) ditangguhkan pada mode Read-Only.`
-    );
+  const handleToggleActive = async (template: Template) => {
+    if (!liveMode) return void toast.info(READ_ONLY_MESSAGE);
+    const isActive = !template.isActive;
+    setBusyTemplateId(template.id);
+    try {
+      await updateTemplate(template.backendId, { is_active: isActive }, { simulate: false });
+      await editTemplate(template.id, { isActive, status: isActive ? 'active' : 'inactive' });
+      toast.success(isActive ? `"${template.name}" tampil di kiosk.` : `"${template.name}" disembunyikan dari kiosk.`);
+    } catch (err) {
+      toast.error(errorMessage(err, 'Gagal mengubah status frame.'));
+    } finally {
+      setBusyTemplateId(null);
+    }
   };
 
-  const handleOpenStoryboard = (template: Template) => {
-    navigate('/storyboard', { state: { templateId: template.id } });
-    toast.success(`Membuka template "${template.name}" di Storyboard Dian.`);
+  const handleSaveAllPrices = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isValidPrice(layoutPrice) || !isValidPrice(layoutPrintPrice)) {
+      toast.error('Isi kedua harga dengan angka bulat lebih dari 0.');
+      return;
+    }
+    // Harga melekat pada frame, jadi tanpa frame belum ada yang bisa disimpan di server
+    if (templatesForLayout.length === 0) {
+      setIsPriceOpen(false);
+      toast.info('Harga ini akan dipakai saat frame pertama dibuat.');
+      return;
+    }
+    if (!liveMode) return void toast.info(READ_ONLY_MESSAGE);
+    setIsSavingLayoutPrice(true);
+    try {
+      await updateLayoutPrices(activeLayoutId, Number(layoutPrice), Number(layoutPrintPrice));
+      await refreshTemplates();
+      setIsPriceOpen(false);
+      toast.success(`Harga ${activePreset.label} disimpan untuk ${templatesForLayout.length} frame.`);
+    } catch (err) {
+      toast.error(errorMessage(err, 'Gagal menyimpan harga.'));
+    } finally {
+      setIsSavingLayoutPrice(false);
+    }
   };
+
+  const visibleStickers = stickersList.filter(
+    a =>
+      a.type !== 'overlay' && // gambar frame bukan stiker
+      (stickerFilterType === 'Semua' || getStickerGroup(a.name) === stickerFilterType) &&
+      a.name.toLowerCase().includes(stickerSearch.toLowerCase().trim())
+  );
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
@@ -322,441 +397,380 @@ export const TemplateManagement: React.FC = () => {
         }}
       />
 
-      {/* Main Page Header */}
-      <div className="flex items-end justify-between">
+      <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-display font-bold tracking-tight text-foreground flex items-center gap-3">
-            <div className="p-2 bg-primary/10 rounded-xl">
-              <LayoutTemplate className="w-8 h-8 text-primary" />
-            </div>
-            Image Frames
-          </h1>
-          <p className="text-muted mt-1 font-medium">Enable layouts and customize styles.</p>
+          <h1 className="text-4xl leading-tight text-primary">Gallery Templates</h1>
+          <p className="text-sm text-muted mt-1">Atur frame, stiker, dan filter yang tampil di kiosk.</p>
         </div>
+        {activeMainTab === 'frames' && (
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setIsCollectionOpen(true)}
+              className="h-10 flex items-center gap-2 px-4 rounded-full border border-sky text-primary text-sm font-semibold whitespace-nowrap hover:bg-baby/40 transition-colors cursor-pointer"
+            >
+              <Images className="w-4 h-4" />
+              Koleksi
+            </button>
+            <button type="button" onClick={handleCreateClick} className={primaryButtonClass}>
+              <Plus className="w-4 h-4" />
+              Buat Frame
+            </button>
+          </div>
+        )}
+        {activeMainTab === 'stickers' && (
+          <button
+            type="button"
+            disabled={isAssetSubmitting}
+            onClick={() => stickerFileInputRef.current?.click()}
+            className={primaryButtonClass}
+          >
+            {isAssetSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+            Upload Stiker
+          </button>
+        )}
       </div>
 
-      {/* Level 1 Navigation Tabs: Frame Templates vs Sticker Library vs Photo Filters */}
-      <div className="flex gap-6 border-b border-white/10 pb-2">
-        <button
-          type="button"
-          onClick={() => setActiveMainTab('frames')}
-          className={cn(
-            'pb-3 text-xs font-black uppercase tracking-widest border-b-2 transition-all cursor-pointer',
-            activeMainTab === 'frames'
-              ? 'border-primary text-primary'
-              : 'border-transparent text-muted hover:text-foreground'
-          )}
-        >
-          Frame Templates
+      <div className="flex gap-6 border-b border-line">
+        <button type="button" onClick={() => setActiveMainTab('frames')} className={tabClass(activeMainTab === 'frames')}>
+          Frame
         </button>
-        <button
-          type="button"
-          onClick={() => setActiveMainTab('stickers')}
-          className={cn(
-            'pb-3 text-xs font-black uppercase tracking-widest border-b-2 transition-all cursor-pointer flex items-center gap-1.5',
-            activeMainTab === 'stickers'
-              ? 'border-primary text-primary'
-              : 'border-transparent text-muted hover:text-foreground'
-          )}
-        >
-          <Sparkles className="w-3.5 h-3.5" />
-          Sticker Library
+        <button type="button" onClick={() => setActiveMainTab('stickers')} className={tabClass(activeMainTab === 'stickers')}>
+          Stiker
         </button>
-        <button
-          type="button"
-          onClick={() => setActiveMainTab('filters')}
-          className={cn(
-            'pb-3 text-xs font-black uppercase tracking-widest border-b-2 transition-all cursor-pointer flex items-center gap-1.5',
-            activeMainTab === 'filters'
-              ? 'border-primary text-primary'
-              : 'border-transparent text-muted hover:text-foreground'
-          )}
-        >
-          <Camera className="w-3.5 h-3.5" />
-          Photo Filters
+        <button type="button" onClick={() => setActiveMainTab('filters')} className={tabClass(activeMainTab === 'filters')}>
+          Filter Foto
         </button>
       </div>
 
-      {/* ======================================================================== */}
-      {/* TAB 1: FRAME TEMPLATES (IMAGE FRAMES NADIN VIEW - PERSIS GAMBAR 2)        */}
-      {/* ======================================================================== */}
+      {/* TAB 1: FRAME — daftar layout di kiri, frame di kanan */}
       {activeMainTab === 'frames' && (
-        <div className="space-y-6">
-          {/* Horizontal 7 Layout Selector Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 custom-scrollbar">
+        <div className="flex flex-col lg:flex-row gap-6 lg:gap-8">
+          <select
+            aria-label="Pilih layout"
+            value={activeLayoutId}
+            onChange={e => setActiveLayoutId(e.target.value)}
+            className={cn(fieldClass, 'lg:hidden px-3')}
+          >
+            {LAYOUT_PRESETS.map(preset => (
+              <option key={preset.id} value={preset.id}>
+                {preset.label}
+              </option>
+            ))}
+          </select>
+
+          <nav aria-label="Layout" className="hidden lg:block w-52 flex-shrink-0 self-start p-2 space-y-1 rounded-3xl border border-line bg-card">
             {LAYOUT_PRESETS.map(preset => {
               const active = preset.id === activeLayoutId;
-              const hasActiveTemplates = templates
-                .filter(t => t.layoutId === preset.id)
-                .some(t => t.isActive);
-
+              const count = templates.filter(t => t.layoutId === preset.id).length;
               return (
                 <button
                   key={preset.id}
                   type="button"
+                  aria-current={active}
+                  title={`${preset.width}×${preset.height} px`}
                   onClick={() => setActiveLayoutId(preset.id)}
                   className={cn(
-                    'flex items-center gap-2 px-4 py-2.5 rounded-xl whitespace-nowrap transition-all flex-shrink-0 cursor-pointer',
+                    'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left transition-colors cursor-pointer',
                     active
-                      ? 'bg-primary text-[#10172A] shadow-[0_4px_15px_rgba(255,184,0,0.25)] font-bold'
-                      : 'bg-white/5 border border-white/10 text-muted hover:text-foreground hover:bg-white/8'
+                      ? 'bg-primary text-primary-foreground font-bold '
+                      : 'text-muted hover:text-foreground hover:bg-baby/50'
                   )}
                 >
-                  <LayoutTabIcon preset={preset} active={active} />
-                  <span className="text-[11px] font-black uppercase tracking-wider">
-                    {preset.label}
+                  <span className="w-6 flex justify-center">
+                    <LayoutTabIcon preset={preset} active={active} />
                   </span>
-                  <span
-                    className={cn(
-                      'text-[9px] font-bold',
-                      active ? 'text-[#10172A]/70' : 'text-muted/60'
-                    )}
-                  >
-                    ({preset.width}×{preset.height})
-                  </span>
-                  {hasActiveTemplates && (
-                    <span
-                      className={cn(
-                        'w-1.5 h-1.5 rounded-full flex-shrink-0',
-                        active
-                          ? 'bg-[#10172A]/70'
-                          : 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.6)]'
-                      )}
-                      title="Terdapat frame aktif pada layout ini"
-                    />
+                  <span className="flex-1">{preset.label}</span>
+                  {count > 0 && (
+                    <span className={cn('min-w-5 px-1.5 rounded-full text-xs text-center', active ? 'bg-card text-primary' : 'bg-baby/60')}>
+                      {count}
+                    </span>
                   )}
                 </button>
               );
             })}
-          </div>
+          </nav>
 
-          {/* Main Glass Panel (Persis Nadin Gambar 2) */}
-          <div className="glass-panel rounded-3xl p-6 space-y-6 border border-white/8 bg-[#0B0F19]/90">
-            {/* Top Bar inside panel: Frame Status + Price Inputs + Create Style */}
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-2 border-b border-white/5">
-              <div className="flex flex-wrap items-center gap-5">
-                {/* Frame Status Toggle Indicator */}
-                <div
-                  className="flex items-center gap-3 cursor-default"
-                  title="Atur status aktif dari masing-masing kartu frame"
-                >
-                  <div
-                    className={cn(
-                      'w-12 h-6 rounded-full flex items-center px-1 transition-all',
-                      enabledFrameCount > 0
-                        ? 'bg-primary justify-end shadow-[0_0_15px_rgba(255,184,0,0.35)]'
-                        : 'bg-white/10 border border-white/20 justify-start'
-                    )}
-                  >
-                    <div
-                      className={cn(
-                        'w-4 h-4 rounded-full shadow-sm',
-                        enabledFrameCount > 0 ? 'bg-[#10172A]' : 'bg-muted'
-                      )}
-                    />
-                  </div>
-                  <div>
-                    <p className="text-sm font-black text-foreground">Frame Status</p>
-                    <p className="text-[10px] font-bold text-muted">
-                      {enabledFrameCount} dari {templatesForLayout.length} frame aktif — pilih per frame
-                    </p>
-                  </div>
-                </div>
-
-                {/* Price Inputs & Button */}
-                <div className="flex flex-wrap items-center gap-2 border-l border-white/10 pl-5">
-                  <label
-                    className="text-[10px] font-black uppercase tracking-widest text-muted"
-                    htmlFor="layout-frame-price"
-                  >
-                    Harga Digital (Rp)
-                  </label>
-                  <input
-                    id="layout-frame-price"
-                    type="number"
-                    min="1"
-                    step="1"
-                    value={layoutPrice}
-                    onChange={e => setLayoutPrice(e.target.value)}
-                    placeholder="Contoh: 1500"
-                    className="w-28 bg-black/30 border border-white/10 rounded-lg px-2.5 py-2 text-xs font-bold text-foreground outline-none focus:border-primary/50"
-                  />
-
-                  <label
-                    className="text-[10px] font-black uppercase tracking-widest text-muted"
-                    htmlFor="layout-print-price"
-                  >
-                    Harga Digital &amp; Print (Rp)
-                  </label>
-                  <input
-                    id="layout-print-price"
-                    type="number"
-                    min="1"
-                    step="1"
-                    value={layoutPrintPrice}
-                    onChange={e => setLayoutPrintPrice(e.target.value)}
-                    placeholder="Contoh: 3000"
-                    className="w-28 bg-black/30 border border-white/10 rounded-lg px-2.5 py-2 text-xs font-bold text-foreground outline-none focus:border-primary/50"
-                  />
-
-                  <button
-                    type="button"
-                    onClick={handleSaveAllPrices}
-                    className="px-3 py-2 rounded-lg bg-primary/15 border border-primary/30 text-primary text-[10px] font-black uppercase tracking-wider hover:bg-primary/25 transition-all cursor-pointer"
-                  >
-                    Simpan ke Semua Frame
-                  </button>
-                </div>
-              </div>
-
-              {/* Create Style Button */}
-              <button
-                type="button"
-                onClick={handleCreateClick}
-                className="flex items-center gap-2 px-4 py-2 bg-white/5 border border-white/10 hover:border-primary/40 hover:bg-primary/10 text-foreground hover:text-primary text-[11px] font-black uppercase tracking-wider rounded-xl transition-all cursor-pointer self-start lg:self-center"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Create Style
-              </button>
-            </div>
-
-            {/* Secondary Filter Bar Dian: Kategori Event & Search */}
-            <div className="flex flex-col md:flex-row items-center justify-between gap-3 pt-1">
-              <div className="flex items-center gap-1.5 overflow-x-auto w-full md:w-auto scrollbar-hide py-1">
-                <span className="text-[9px] font-black uppercase tracking-widest text-muted mr-1">
-                  Kategori:
-                </span>
-                {['All', ...EVENT_CATEGORIES].map(cat => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setSelectedCategory(cat)}
-                    className={cn(
-                      'px-3 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider transition-all whitespace-nowrap cursor-pointer',
-                      selectedCategory.toLowerCase() === cat.toLowerCase()
-                        ? 'bg-emerald-500 text-white shadow-md shadow-emerald-500/20'
-                        : 'bg-white/5 text-muted hover:text-foreground hover:bg-white/10'
-                    )}
-                  >
-                    {cat}
-                  </button>
-                ))}
-              </div>
-
-              {/* Search Bar */}
-              <div className="relative w-full md:w-60">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
-                  placeholder="Cari style frame..."
-                  className="w-full bg-black/40 border border-white/10 rounded-xl pl-9 pr-3 py-1.5 text-xs text-foreground placeholder:text-muted/60 outline-none focus:border-primary/50"
-                />
-              </div>
-            </div>
-
-            {/* Available Styles Grid */}
-            <div className="space-y-4 pt-2">
-              <p className="text-[10px] font-black uppercase tracking-widest text-muted">
-                Available Styles ({filteredTemplates.length})
-              </p>
-
-              {loading ? (
-                <div className="flex flex-col items-center justify-center py-20 gap-3">
-                  <Loader2 className="w-8 h-8 animate-spin text-primary" />
-                  <p className="text-xs font-bold text-muted">Memuat frame dari backend online...</p>
-                </div>
-              ) : templatesForLayout.length === 0 ? (
-                /* Empty state jika belum ada style sama sekali pada preset ini */
-                <div className="flex flex-col items-center justify-center py-16 border border-dashed border-white/10 rounded-2xl gap-4 text-center">
-                  <div className="w-14 h-14 bg-white/5 rounded-2xl flex items-center justify-center">
-                    <ImageIcon className="w-7 h-7 text-muted opacity-40" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-black text-foreground">No Styles Yet</p>
-                    <p className="text-xs text-muted mt-1">
-                      Create your first frame style for {activePreset.label} ({activePreset.width}×{activePreset.height})
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleCreateClick}
-                    className="flex items-center gap-2 px-5 py-2.5 bg-primary/15 border border-primary/40 text-primary text-[11px] font-black uppercase tracking-wider rounded-xl hover:bg-primary/25 transition-all cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Create First Style
-                  </button>
-                </div>
-              ) : (
-                /* Grid Frame Cards Nadin */
-                <AnimatePresence mode="wait">
-                  <motion.div
-                    key={`${activeLayoutId}-${selectedCategory}-${searchQuery}`}
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6 }}
-                    transition={{ duration: 0.15 }}
-                    className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4"
-                  >
-                    {filteredTemplates.map(template => (
-                      <FrameCard
-                        key={template.id}
-                        template={template}
-                        preset={activePreset}
-                        onEdit={() => handleEditClick(template)}
-                        onDuplicate={() => handleDuplicateClick(template)}
-                        onDelete={() => handleDeleteClick(template)}
-                        onToggle={() => handleToggleActive(template)}
-                        onOpenStoryboard={() => handleOpenStoryboard(template)}
-                      />
-                    ))}
-
-                    {/* Add New Style Card (Persis Nadin Gambar 2) */}
-                    <motion.button
-                      type="button"
-                      onClick={handleCreateClick}
-                      className="rounded-2xl border-2 border-dashed border-white/10 hover:border-primary/50 hover:bg-primary/5 flex flex-col items-center justify-center gap-2 transition-all h-[275px] group cursor-pointer"
-                    >
-                      <div className="w-9 h-9 rounded-xl bg-white/5 group-hover:bg-primary/10 border border-white/10 group-hover:border-primary/30 flex items-center justify-center transition-all">
-                        <Plus className="w-5 h-5 text-muted group-hover:text-primary transition-colors" />
-                      </div>
-                      <p className="text-[10px] font-black uppercase tracking-wider text-muted group-hover:text-primary transition-colors">
-                        New Style
-                      </p>
-                    </motion.button>
-                  </motion.div>
-                </AnimatePresence>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ======================================================================== */}
-      {/* TAB 2: STICKER LIBRARY (DIAN STICKER ASSETS MANAGEMENT)                   */}
-      {/* ======================================================================== */}
-      {activeMainTab === 'stickers' && (
-        <div className="space-y-6">
-          <div className="glass-panel rounded-3xl p-6 space-y-6 border border-white/8 bg-[#0B0F19]/90">
-            {/* Header Sticker Library */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/5">
+          <section className="flex-1 min-w-0 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 p-4 pl-6 rounded-3xl border border-line bg-card">
               <div>
-                <h2 className="text-xl font-bold text-foreground flex items-center gap-2">
-                  <Sparkles className="w-5 h-5 text-emerald-400" />
-                  Sticker &amp; Asset Library
-                </h2>
+                <h2 className="text-xl font-bold text-foreground">{activePreset.label}</h2>
                 <p className="text-xs text-muted mt-0.5">
-                  Katalog stiker, logo, dan overlay reusable yang dapat disematkan ke seluruh template frame.
+                  {activePreset.slots} foto · {enabledFrameCount} dari {templatesForLayout.length} frame aktif
                 </p>
               </div>
 
-              {/* Upload Sticker Button (Safeguarded) */}
-              <div className="relative group self-start sm:self-auto">
-                <input
-                  type="file"
-                  ref={stickerFileInputRef}
-                  onChange={handleStickerFileSelected}
-                  accept="image/png,.png"
-                  className="hidden"
-                  data-testid="sticker-file-input"
-                />
+              <div ref={pricePanelRef} className="relative">
                 <button
                   type="button"
-                  disabled={isAssetSubmitting}
-                  onClick={() => stickerFileInputRef.current?.click()}
-                  className={cn(
-                    "flex items-center gap-2 px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-[11px] font-black uppercase tracking-wider transition-all shadow-md shadow-emerald-500/20 cursor-pointer",
-                    isAssetSubmitting && "opacity-50 cursor-not-allowed"
-                  )}
+                  aria-expanded={isPriceOpen}
+                  onClick={() => setIsPriceOpen(open => !open)}
+                  className="flex items-center gap-5 pl-4 pr-2 py-2 rounded-xl bg-well hover:bg-card text-left transition-colors cursor-pointer"
                 >
-                  {isAssetSubmitting ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Upload className="w-3.5 h-3.5" />
-                  )}
-                  Upload Stiker Baru (PNG)
+                  <span>
+                    <span className="flex items-center gap-1 text-xs text-muted">
+                      <Download className="w-3 h-3" /> Digital
+                    </span>
+                    <strong className="block text-sm text-foreground">{formatRupiah(layoutPrice)}</strong>
+                  </span>
+                  <span>
+                    <span className="flex items-center gap-1 text-xs text-muted">
+                      <Printer className="w-3 h-3" /> Digital + Cetak
+                    </span>
+                    <strong className="block text-sm text-foreground">{formatRupiah(layoutPrintPrice)}</strong>
+                  </span>
+                  <span className="flex items-center gap-1.5 h-9 px-3 rounded-lg bg-sky/15 text-primary text-sm font-semibold">
+                    <Pencil className="w-3.5 h-3.5" />
+                    Ubah harga
+                  </span>
                 </button>
-              </div>
-            </div>
 
-            {/* Filter by Type & Search */}
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-              <div className="flex items-center gap-1.5">
-                {[
-                  { id: 'all', label: 'Semua Aset' },
-                  { id: 'sticker', label: 'Stiker' },
-                  { id: 'logo', label: 'Logo' },
-                  { id: 'overlay', label: 'Overlay' },
-                ].map(tab => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setStickerFilterType(tab.id)}
-                    className={cn(
-                      'px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer',
-                      stickerFilterType === tab.id
-                        ? 'bg-emerald-500 text-white shadow-md shadow-emerald-500/20'
-                        : 'bg-white/5 text-muted hover:text-foreground hover:bg-white/10'
-                    )}
+                {isPriceOpen && (
+                  <form
+                    onSubmit={handleSaveAllPrices}
+                    className="absolute right-0 top-full mt-2 z-40 w-72 p-4 space-y-4 rounded-2xl border border-line bg-card shadow-soft"
                   >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="relative w-full sm:w-64">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted" />
-                <input
-                  type="text"
-                  value={stickerSearch}
-                  onChange={e => setStickerSearch(e.target.value)}
-                  placeholder="Cari stiker atau logo..."
-                  className="w-full bg-black/40 border border-white/10 rounded-xl pl-9 pr-3 py-1.5 text-xs text-foreground placeholder:text-muted/60 outline-none focus:border-emerald-500/50"
-                />
+                    <label className="block text-xs text-muted">
+                      Harga digital (Rp)
+                      <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        value={layoutPrice}
+                        onChange={e => setLayoutPrice(e.target.value)}
+                        className={cn(fieldClass, 'w-full px-3 mt-1.5')}
+                      />
+                    </label>
+                    <label className="block text-xs text-muted">
+                      Harga digital + cetak (Rp)
+                      <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        value={layoutPrintPrice}
+                        onChange={e => setLayoutPrintPrice(e.target.value)}
+                        className={cn(fieldClass, 'w-full px-3 mt-1.5')}
+                      />
+                    </label>
+                    <p className="text-xs text-muted">Berlaku untuk semua frame {activePreset.label}.</p>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setIsPriceOpen(false)}
+                        className="h-10 px-4 rounded-xl text-sm text-foreground hover:bg-baby/50 cursor-pointer"
+                      >
+                        Tutup
+                      </button>
+                      <button type="submit" disabled={isSavingLayoutPrice} className={primaryButtonClass}>
+                        {isSavingLayoutPrice && <Loader2 className="w-4 h-4 animate-spin" />}
+                        Simpan
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
             </div>
 
-            {/* Assets Grid: Compact Scrapbook Sticker Grid (64-80px thumbnails) with Safe Thumbnail Loading */}
-            {stickersLoading ? (
-              <div className="flex flex-col items-center justify-center py-20 gap-3">
-                <Loader2 className="w-8 h-8 animate-spin text-emerald-400" />
-                <p className="text-xs font-bold text-muted">Memuat katalog stiker...</p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-7 lg:grid-cols-8 gap-2.5">
-                {stickersList
-                  .filter(
-                    a =>
-                      (stickerFilterType === 'all' || a.type === stickerFilterType) &&
-                      (!stickerSearch.trim() ||
-                        a.name.toLowerCase().includes(stickerSearch.toLowerCase().trim()))
-                  )
-                  .map(asset => (
-                    <StickerThumbnail
-                      key={asset.id}
-                      asset={asset}
-                      mode="gallery"
-                      isDeleting={isAssetSubmitting}
-                      onDelete={(e) => {
-                        e.stopPropagation();
-                        handleDeleteAsset(asset);
-                      }}
-                    />
+            {templatesForLayout.length > 0 && (
+              <div className="flex gap-3">
+                <div className="relative flex-1">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={e => setSearchQuery(e.target.value)}
+                    placeholder="Cari frame..."
+                    className={cn(fieldClass, 'w-full pl-10 pr-3')}
+                  />
+                </div>
+                <div className="relative">
+                <select
+                  aria-label="Kategori"
+                  value={selectedCategory}
+                  onChange={e => setSelectedCategory(e.target.value)}
+                  className={cn(fieldClass, 'appearance-none pl-4 pr-10 cursor-pointer')}
+                >
+                  <option value="All">Semua kategori</option>
+                  {EVENT_CATEGORIES.map(cat => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
                   ))}
+                </select>
+                  <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
+                </div>
               </div>
             )}
-          </div>
+
+            {error ? (
+              <div className="flex flex-col items-center py-16 gap-3 text-center">
+                <AlertTriangle className="w-8 h-8 text-red-700" />
+                <p className="text-sm font-semibold text-foreground">Frame gagal dimuat</p>
+                <p className="text-xs text-muted max-w-md">{error}</p>
+                <button type="button" onClick={refreshTemplates} className={primaryButtonClass}>
+                  Coba lagi
+                </button>
+              </div>
+            ) : loading && templates.length === 0 ? (
+              <div className="flex justify-center py-20">
+                <Loader2 className="w-8 h-8 animate-spin text-primary" />
+              </div>
+            ) : filteredTemplates.length === 0 ? (
+              <div className="flex flex-col items-center py-16 gap-3 text-center rounded-2xl border border-dashed border-line">
+                <ImageIcon className="w-8 h-8 text-muted" />
+                <p className="text-sm font-semibold text-foreground">
+                  {templatesForLayout.length === 0 ? `Belum ada frame ${activePreset.label}` : 'Tidak ada frame yang cocok'}
+                </p>
+                <p className="text-xs text-muted">
+                  {templatesForLayout.length === 0
+                    ? 'Klik "Buat Frame" untuk membuat yang pertama.'
+                    : 'Coba kata kunci atau kategori lain.'}
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-5">
+                {filteredTemplates.map(template => (
+                  <FrameCard
+                    key={template.id}
+                    template={template}
+                    preset={activePreset}
+                    busy={busyTemplateId === template.id}
+                    onEdit={() => handleEditClick(template)}
+                    onDuplicate={() => handleDuplicateClick(template)}
+                    onDelete={() => handleDeleteClick(template)}
+                    onToggle={() => handleToggleActive(template)}
+                    onEditPrice={() => {
+                      setIsPriceOpen(true);
+                      pricePanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }}
+                  />
+                ))}
+                <button
+                  type="button"
+                  onClick={handleCreateClick}
+                  className="group min-h-72 flex flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-line text-muted hover:border-primary/50 hover:bg-sky/5 hover:text-primary transition-colors cursor-pointer"
+                >
+                  <span className="w-12 h-12 flex items-center justify-center rounded-2xl bg-well group-hover:bg-sky/15 transition-colors">
+                    <Plus className="w-6 h-6" />
+                  </span>
+                  <span className="text-sm font-semibold">Frame baru</span>
+                </button>
+              </div>
+            )}
+          </section>
         </div>
       )}
 
-      {/* ======================================================================== */}
-      {/* TAB 3: PHOTO FILTERS (MODUL 8B INTEGRATION)                              */}
-      {/* ======================================================================== */}
-      {activeMainTab === 'filters' && (
-        <div className="glass-panel rounded-3xl p-6 space-y-6 border border-white/8 bg-[#0B0F19]/90">
-          <PhotoFilters embedded mode={dataSourceMode} />
+      {/* TAB 2: STIKER */}
+      {activeMainTab === 'stickers' && (
+        <div className="space-y-5">
+          <input
+            type="file"
+            ref={stickerFileInputRef}
+            onChange={handleStickerFileSelected}
+            accept="image/png,.png"
+            className="hidden"
+            data-testid="sticker-file-input"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-1">
+              {['Semua', ...STICKER_CATEGORIES, 'Unggahan'].map(group => (
+                <button
+                  key={group}
+                  type="button"
+                  aria-pressed={stickerFilterType === group}
+                  onClick={() => setStickerFilterType(group)}
+                  className={cn(
+                    'h-9 px-4 rounded-full text-sm transition-colors cursor-pointer',
+                    stickerFilterType === group
+                      ? 'bg-sky/15 text-primary font-semibold'
+                      : 'text-muted hover:text-foreground hover:bg-baby/50'
+                  )}
+                >
+                  {group}
+                </button>
+              ))}
+            </div>
+            <div className="relative w-full sm:w-64">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
+              <input
+                type="text"
+                value={stickerSearch}
+                onChange={e => setStickerSearch(e.target.value)}
+                placeholder="Cari stiker..."
+                className={cn(fieldClass, 'w-full pl-10 pr-3')}
+              />
+            </div>
+          </div>
+
+          {stickersLoading ? (
+            <div className="flex justify-center py-20">
+              <Loader2 className="w-8 h-8 animate-spin text-primary" />
+            </div>
+          ) : visibleStickers.length === 0 ? (
+            <p className="py-16 text-center text-sm text-muted">Tidak ada stiker di sini.</p>
+          ) : (
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-3">
+              {visibleStickers.map(asset => (
+                <StickerThumbnail
+                  key={asset.id}
+                  asset={asset}
+                  mode="gallery"
+                  isDeleting={isAssetSubmitting}
+                  onBroken={() => setStickersList(prev => prev.filter(a => a.id !== asset.id))}
+                  onDelete={e => {
+                    e.stopPropagation();
+                    requestDeleteAsset(asset);
+                  }}
+                />
+              ))}
+            </div>
+          )}
         </div>
+      )}
+
+      {/* TAB 3: FILTER FOTO */}
+      {activeMainTab === 'filters' && <PhotoFilters embedded mode={dataSourceMode} />}
+
+      {isCollectionOpen && (
+        <TemplateCollection
+          templates={templates}
+          initialLayoutId={activeLayoutId}
+          readOnly={!liveMode}
+          pricesFor={layoutId => {
+            // Layout yang masih kosong mengikuti harga tertinggi yang sudah dipakai
+            const priced = templates
+              .filter(t => t.digitalPrice > 0 && t.digitalPrintPrice > 0)
+              .sort((a, b) => b.digitalPrice - a.digitalPrice);
+            const source = priced.find(t => t.layoutId === layoutId) ?? priced[0];
+            return source
+              ? { digital: source.digitalPrice, print: source.digitalPrintPrice }
+              : { digital: Number(layoutPrice) || 1500, print: Number(layoutPrintPrice) || 3000 };
+          }}
+          onAdded={layoutId => {
+            setActiveLayoutId(layoutId);
+            refreshTemplates();
+          }}
+          onClose={() => setIsCollectionOpen(false)}
+        />
+      )}
+      {templateToDelete && (
+        <ConfirmDialog
+          title={`Hapus "${templateToDelete.name}"?`}
+          message="Frame ini tidak akan tampil lagi di admin maupun kiosk."
+          confirmLabel="Hapus"
+          onConfirm={confirmDeleteTemplate}
+          onCancel={() => setTemplateToDelete(null)}
+        />
+      )}
+      {assetToDelete && (
+        <ConfirmDialog
+          title={`Hapus "${assetToDelete.name}"?`}
+          message="Aset ini tidak bisa dipakai lagi untuk frame baru."
+          confirmLabel="Hapus"
+          onConfirm={confirmDeleteAsset}
+          onCancel={() => setAssetToDelete(null)}
+        />
       )}
 
       {/* Modal Auto Background Removal untuk Upload PNG Stiker */}

@@ -23,6 +23,42 @@ export interface CanvasPreviewProps {
   displayWidth?: number;
   maxHeight?: number;
   className?: string;
+  /** Isi slot dengan siluet orang, untuk kartu galeri. */
+  samplePhotos?: boolean;
+  /** Gambar frame digambar di atas foto (frame berlubang). */
+  frameOnTop?: boolean;
+}
+
+const SAMPLE_BACKDROPS = [
+  ['#FFD6E4', '#FF9DBD'],
+  ['#CFE6FF', '#8FB8F5'],
+  ['#FFECB8', '#FFC861'],
+  ['#DDD2FF', '#AA96F0'],
+];
+
+function drawSamplePhoto(ctx: CanvasRenderingContext2D, slot: PhotoSlot, index: number) {
+  const { x, y, width: w, height: h } = slot;
+  const [light, dark] = SAMPLE_BACKDROPS[index % SAMPLE_BACKDROPS.length];
+  const unit = Math.min(w, h);
+  const cx = x + w / 2;
+  const bottom = y + h;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  const backdrop = ctx.createLinearGradient(x, y, x, bottom);
+  backdrop.addColorStop(0, light);
+  backdrop.addColorStop(1, dark);
+  ctx.fillStyle = backdrop;
+  ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+  ctx.beginPath();
+  ctx.arc(cx, bottom - unit * 0.52, unit * 0.17, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(cx, bottom, unit * 0.34, unit * 0.29, 0, Math.PI, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
@@ -43,6 +79,8 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
   onAssetChange,
   onAssetSelect,
   selectedAssetElementId,
+  samplePhotos = false,
+  frameOnTop = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -126,13 +164,21 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
       const slotsToDraw = (customSlots && customSlots.length > 0) ? customSlots : computeSlots(preset);
       slotsToDraw.forEach((slot, index) => {
         // Kotak hitam semi-transparan sebagai placeholder foto
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
-        ctx.fillRect(slot.x, slot.y, slot.width, slot.height);
+        if (samplePhotos) {
+          drawSamplePhoto(ctx, slot, index);
+        } else {
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+          ctx.fillRect(slot.x, slot.y, slot.width, slot.height);
+        }
+
+        if (backgroundImage && frameOnTop) return;
 
         // Border slot dengan accentColor
         ctx.strokeStyle = accentColor || '#FFFFFF';
         ctx.lineWidth = Math.max(3, Math.round(preset.width / 180));
         ctx.strokeRect(slot.x, slot.y, slot.width, slot.height);
+
+        if (samplePhotos) return;
 
         // Nomor urut slot foto
         ctx.save();
@@ -145,6 +191,10 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
         ctx.fillText(`${index + 1}`, slot.x + slot.width / 2, slot.y + slot.height / 2);
         ctx.restore();
       });
+
+      if (backgroundImage && frameOnTop) {
+        ctx.drawImage(backgroundImage, 0, 0, preset.width, preset.height);
+      }
 
       // 5. Render Teks
       drawTextElements();
@@ -230,6 +280,8 @@ export const CanvasPreview: React.FC<CanvasPreviewProps> = ({
     imageUrl,
     customSlots,
     selectedAssetElementId,
+    samplePhotos,
+    frameOnTop,
   ]);
 
   // Pointer drag handling untuk memindahkan stiker pada canvas

@@ -8,7 +8,8 @@ import {
   filterSessionsByRole, 
   SEED_SESSIONS 
 } from './lib/sessionService';
-import { DataSourceMode, getDataSourceMode, setDataSourceMode as setConfigMode } from './lib/dataSourceConfig';
+import { isTemplateLiveMode } from './lib/templates';
+import { DataSourceMode, getOperationalDataSourceMode, setDataSourceMode as setConfigMode } from './lib/dataSourceConfig';
 
 // Kompatibilitas mundur dengan tipe legacy
 export type Session = SessionItem;
@@ -37,16 +38,18 @@ export const SessionProvider: React.FC<{ children: ReactNode }> = ({ children })
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [isSimulated, setIsSimulated] = useState<boolean>(true);
-  const [dataSourceMode, setDataSourceModeState] = useState<DataSourceMode>(getDataSourceMode());
+  const [dataSourceMode, setDataSourceModeState] = useState<DataSourceMode>(getOperationalDataSourceMode());
   const activeRequestIdRef = useRef<number>(0);
 
-  const fetchSessions = useCallback(async (overrideMode?: DataSourceMode) => {
-    const activeMode = overrideMode || getDataSourceMode();
+  const fetchSessions = useCallback(async (overrideMode?: DataSourceMode, silent = false) => {
+    const activeMode = overrideMode || getOperationalDataSourceMode();
     const requestId = ++activeRequestIdRef.current;
 
     // Reset error dan bersihkan data lama segera jika mode berubah untuk mencegah cache bleed
-    setLoading(true);
-    setError(null);
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     if (overrideMode) {
       setRawSessions([]);
       setFilteredSessions([]);
@@ -61,6 +64,7 @@ export const SessionProvider: React.FC<{ children: ReactNode }> = ({ children })
       const hasSimulatedMarker = loaded.some(s => s.isSimulated);
       setIsSimulated(activeMode === 'SAFE_SIMULATION' || hasSimulatedMarker);
       setRawSessions(loaded);
+      setError(null);
     } catch (err: any) {
       if (requestId !== activeRequestIdRef.current) {
         return;
@@ -76,6 +80,8 @@ export const SessionProvider: React.FC<{ children: ReactNode }> = ({ children })
       } else {
         // Kegagalan jaringan pada mode live ditampilkan sebagai error yang jelas (bukan diam-diam menyajikan mock)
         setError(err?.message || 'Gagal memuat daftar sesi dari server backend.');
+        // Pembaruan berkala yang gagal: data terakhir dibiarkan, errornya tetap terlihat.
+        if (silent) return;
         setRawSessions([]);
         setFilteredSessions([]);
         setIsSimulated(false);
@@ -120,6 +126,15 @@ export const SessionProvider: React.FC<{ children: ReactNode }> = ({ children })
 
     fetchSessions();
   }, [isAuthenticated, authLoading, fetchSessions]);
+
+  // Mode data asli: sesi baru dari kiosk muncul tanpa perlu memuat ulang halaman.
+  useEffect(() => {
+    if (!isTemplateLiveMode() || !isAuthenticated) return;
+    const interval = setInterval(() => {
+      if (!document.hidden) fetchSessions(undefined, true);
+    }, 30_000);
+    return () => clearInterval(interval);
+  }, [isAuthenticated, fetchSessions]);
 
   // Evaluasi RBAC Multi-Kiosk Isolation secara reaktif
   useEffect(() => {

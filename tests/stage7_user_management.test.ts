@@ -400,8 +400,8 @@ console.log('--- SECTION 16: Tidak Ada Regresi Modul 1–6 ---');
 }
 console.log('[PASS] Seluruh komponen warisan Modul 1-6 pada UserManager dipertahankan utuh');
 
-// ─── 17. Sidebar Tetap Tepat Sembilan Menu ──────────────────────────────────
-console.log('--- SECTION 17: Sidebar Tetap Tepat Sembilan Menu ---');
+// ─── 17. Sidebar Tetap Tepat Delapan Menu ──────────────────────────────────
+console.log('--- SECTION 17: Sidebar Tetap Tepat Delapan Menu ---');
 {
   const sidebarSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/Sidebar.tsx'), 'utf8');
   const expectedMenuIds = [
@@ -409,7 +409,6 @@ console.log('--- SECTION 17: Sidebar Tetap Tepat Sembilan Menu ---');
     'templates',
     'sessions',
     'ai-gen',
-    'storyboard',
     'kiosks',
     'analytics',
     'users',
@@ -424,7 +423,7 @@ console.log('--- SECTION 17: Sidebar Tetap Tepat Sembilan Menu ---');
   testAssert(!sidebarSrc.includes("id: 'admin-mitra'"), 'Sidebar MUST NOT contain an admin-mitra menu');
   testAssert(!sidebarSrc.includes("id: 'transactions'"), 'Sidebar MUST NOT contain transactions menu');
 }
-console.log('[PASS] Struktur persis 9 menu pada Sidebar terverifikasi tanpa penambahan');
+console.log('[PASS] Struktur persis 8 menu pada Sidebar terverifikasi tanpa penambahan');
 
 // ─── 18. Source Switching dan Cache Isolation ───────────────────────────────
 console.log('--- SECTION 18: Source Switching dan Cache Isolation ---');

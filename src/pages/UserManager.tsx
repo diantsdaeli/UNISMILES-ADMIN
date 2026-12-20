@@ -32,6 +32,8 @@ import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
 import { toast } from 'sonner';
 import { useAuth } from '../components/AuthProvider';
+import { UserDirectory } from '../components/UserDirectory';
+import { isTemplateLiveMode } from '../lib/templates';
 import {
   userService,
   UserRecord,
@@ -70,8 +72,8 @@ const DEFAULT_ROLES: RoleDefinition[] = [
     name: 'Admin Mitra',
     description: 'Partner account that manages only assigned business and kiosks.',
     access: [
-      'View own dashboard', 'Manage own templates', 'Manage own AI content',
-      'Manage own storyboard layouts', 'View own sessions', 'View own analytics',
+      'View own dashboard', 'Manage own templates', 'Use AI Agent for own kiosks',
+      'View own sessions', 'View own analytics',
       'Configure assigned kiosks', 'Manage own photo filters and branding'
     ]
   },
@@ -88,8 +90,7 @@ const PERMISSION_MATRIX = [
   { feature: 'Dashboard', super: 'Full Access', mitra: 'Own Data Only', viewer: 'View Only' },
   { feature: 'Templates', super: 'Full Access', mitra: 'Own Data Only', viewer: 'No Access' },
   { feature: 'Sessions', super: 'Full Access', mitra: 'Own Data Only', viewer: 'View Only' },
-  { feature: 'AI Content', super: 'Full Access', mitra: 'Own Data Only', viewer: 'No Access' },
-  { feature: 'Storyboard', super: 'Full Access', mitra: 'Own Data Only', viewer: 'No Access' },
+  { feature: 'AI Agent', super: 'Full Access', mitra: 'Own Data Only', viewer: 'No Access' },
   { feature: 'Kiosks', super: 'Full Access', mitra: 'Assigned Only', viewer: 'View Only' },
   { feature: 'Analytics', super: 'Full Access', mitra: 'Own Data Only', viewer: 'View Only' },
   { feature: 'Stickers & Icons', super: 'Full Access', mitra: 'Own Data Only', viewer: 'No Access' },
@@ -98,7 +99,10 @@ const PERMISSION_MATRIX = [
   { feature: 'Users', super: 'Full Access', mitra: 'No Access', viewer: 'No Access' },
 ];
 
-export const UserManager: React.FC = () => {
+/** Terhubung ke backend: akun asli. Selain itu: simulasi di bawah. */
+export const UserManager: React.FC = () => (isTemplateLiveMode() ? <UserDirectory /> : <SimulatedUserManager />);
+
+const SimulatedUserManager: React.FC = () => {
   const { user: authUser, role: authRole } = useAuth();
   const currentRole = authRole || authUser?.role || 'Super Admin';
 
@@ -410,23 +414,23 @@ export const UserManager: React.FC = () => {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-3">
-            <h1 className="text-5xl font-black tracking-tighter uppercase leading-[0.8] mb-2 text-foreground">Personnel</h1>
+            <h1 className="text-4xl leading-tight text-primary">Personnel</h1>
             <span className={cn(
-              "px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest border",
+              "px-3 py-1 rounded-full text-xs font-semibold border",
               dataSourceMode === 'SAFE_SIMULATION'
-                ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                : "bg-blue-500/10 text-blue-400 border-blue-500/20"
+                ? "bg-emerald-500/10 text-emerald-700 border-emerald-500/20"
+                : "bg-blue-500/10 text-primary border-blue-500/20"
             )}>
               {dataSourceMode === 'SAFE_SIMULATION' ? '• SAFE SIMULATION' : '• AUTHORIZED READ-ONLY'}
             </span>
           </div>
-          <p className="text-muted text-[10px] font-black uppercase tracking-[0.3em] opacity-60">Identity Governance & System Permissions</p>
+          <p className="text-muted text-xs font-semibold opacity-60">Identity Governance & System Permissions</p>
         </div>
 
         <div className="flex items-center gap-3">
           <button
             onClick={() => handleOpenModal()}
-            className="btn-primary flex items-center gap-3 px-8 shadow-xl"
+            className="btn-primary flex items-center gap-3 px-8 shadow-soft"
           >
             <UserPlus className="w-5 h-5" />
             Add Personnel
@@ -436,13 +440,13 @@ export const UserManager: React.FC = () => {
 
       {/* Unsupported Backend Banner (jika dalam mode AUTHORIZED_READ_ONLY) */}
       {unsupportedMessage && (
-        <div className="p-6 rounded-3xl bg-amber-500/10 border border-amber-500/20 text-amber-300 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+        <div className="p-6 rounded-3xl bg-amber-500/10 border border-amber-500/20 text-amber-800 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div className="p-3 bg-amber-500/20 rounded-2xl text-amber-400">
+            <div className="p-3 bg-amber-500/20 rounded-2xl text-amber-800">
               <AlertCircle className="w-6 h-6" />
             </div>
             <div>
-              <h4 className="font-black text-sm uppercase tracking-wide text-foreground">Endpoint /api/v1/users Belum Tersedia</h4>
+              <h4 className="font-semibold text-sm text-foreground">Endpoint /api/v1/users Belum Tersedia</h4>
               <p className="text-xs text-muted font-bold mt-1 max-w-2xl leading-relaxed">
                 {unsupportedMessage}
               </p>
@@ -450,7 +454,7 @@ export const UserManager: React.FC = () => {
           </div>
           <button
             onClick={handleSwitchToSimulation}
-            className="px-6 py-3 bg-amber-500 text-black font-black text-xs uppercase tracking-wider rounded-xl hover:bg-amber-400 transition-colors whitespace-nowrap"
+            className="px-6 py-3 bg-amber-500 text-primary-foreground font-semibold text-xs rounded-xl hover:bg-amber-500 transition-colors whitespace-nowrap"
           >
             Beralih ke SAFE SIMULATION
           </button>
@@ -460,18 +464,18 @@ export const UserManager: React.FC = () => {
       {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         {[
-          { label: 'Total Nodes', value: stats.total, icon: Users, color: 'text-[#FFB800]' },
-          { label: 'Governance', value: stats.superAdmins, icon: ShieldCheck, color: 'text-blue-400' },
-          { label: 'Business Ops', value: stats.adminMitra, icon: Building2, color: 'text-emerald-400' },
+          { label: 'Total Nodes', value: stats.total, icon: Users, color: 'text-primary' },
+          { label: 'Governance', value: stats.superAdmins, icon: ShieldCheck, color: 'text-primary' },
+          { label: 'Business Ops', value: stats.adminMitra, icon: Building2, color: 'text-emerald-700' },
           { label: 'Active Orgs', value: stats.activePartners, icon: Monitor, color: 'text-primary' }
         ].map((s, idx) => (
-          <div key={idx} className="bg-[#1E293B] border border-white/5 p-8 rounded-3xl group hover:border-primary/40 transition-all shadow-xl">
+          <div key={idx} className="bg-card border border-line p-8 rounded-3xl group hover:border-primary/40 transition-all shadow-soft">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-[9px] font-black text-muted uppercase tracking-[0.3em]">{s.label}</p>
-                <h3 className="text-3xl font-black mt-3 text-foreground tracking-tighter">{s.value}</h3>
+                <p className="text-xs font-semibold text-muted">{s.label}</p>
+                <h3 className="text-3xl font-semibold mt-3 text-foreground">{s.value}</h3>
               </div>
-              <div className={cn("p-4 bg-white/5 rounded-2xl group-hover:bg-primary/10 transition-all", s.color)}>
+              <div className={cn("p-4 bg-well rounded-2xl group-hover:bg-sky/10 transition-all", s.color)}>
                 <s.icon className="w-8 h-8" />
               </div>
             </div>
@@ -480,8 +484,8 @@ export const UserManager: React.FC = () => {
       </div>
 
       {/* User Actions & Table */}
-      <div className="bg-[#1E293B] border border-white/5 rounded-[3rem] shadow-2xl overflow-hidden">
-        <div className="p-8 border-b border-white/5 bg-black/10 flex flex-col md:flex-row items-center gap-6">
+      <div className="bg-card border border-line rounded-3xl shadow-soft overflow-hidden">
+        <div className="p-8 border-b border-line bg-well flex flex-col md:flex-row items-center gap-6">
           <div className="relative flex-1 w-full group">
             <Search className="absolute left-6 top-1/2 -translate-y-1/2 w-4 h-4 text-muted group-focus-within:text-primary transition-colors" />
             <input
@@ -489,7 +493,7 @@ export const UserManager: React.FC = () => {
               placeholder="Search directory by name, email, or partner network..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full bg-black/20 border border-white/5 rounded-2xl pl-14 pr-6 py-4 outline-none focus:border-primary/40 transition-all text-sm font-black text-foreground"
+              className="w-full bg-well border border-line rounded-2xl pl-14 pr-6 py-4 outline-none focus:border-primary/40 transition-all text-sm font-semibold text-foreground"
             />
           </div>
 
@@ -499,12 +503,12 @@ export const UserManager: React.FC = () => {
               <select
                 value={roleFilter}
                 onChange={(e) => setRoleFilter(e.target.value)}
-                className="w-full bg-black/20 border border-white/5 rounded-2xl pl-11 pr-10 py-4 outline-none focus:border-primary/40 transition-all text-[10px] font-black uppercase tracking-widest appearance-none cursor-pointer text-foreground"
+                className="w-full bg-well border border-line rounded-2xl pl-11 pr-10 py-4 outline-none focus:border-primary/40 transition-all text-xs font-semibold appearance-none cursor-pointer text-foreground"
               >
-                <option value="All Roles" className="bg-[#1E293B]">All Roles</option>
-                <option value="Super Admin" className="bg-[#1E293B]">Super Admin</option>
-                <option value="Admin Mitra" className="bg-[#1E293B]">Admin Mitra</option>
-                <option value="Viewer" className="bg-[#1E293B]">Viewer</option>
+                <option value="All Roles" className="bg-card">All Roles</option>
+                <option value="Super Admin" className="bg-card">Super Admin</option>
+                <option value="Admin Mitra" className="bg-card">Admin Mitra</option>
+                <option value="Viewer" className="bg-card">Viewer</option>
               </select>
               <ChevronDown className="absolute right-4 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted pointer-events-none" />
             </div>
@@ -514,11 +518,11 @@ export const UserManager: React.FC = () => {
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="w-full bg-black/20 border border-white/5 rounded-2xl pl-11 pr-10 py-4 outline-none focus:border-primary/40 transition-all text-[10px] font-black uppercase tracking-widest appearance-none cursor-pointer text-foreground"
+                className="w-full bg-well border border-line rounded-2xl pl-11 pr-10 py-4 outline-none focus:border-primary/40 transition-all text-xs font-semibold appearance-none cursor-pointer text-foreground"
               >
-                <option value="All Status" className="bg-[#1E293B]">All Status</option>
-                <option value="Active" className="bg-[#1E293B]">Active</option>
-                <option value="Inactive" className="bg-[#1E293B]">Inactive</option>
+                <option value="All Status" className="bg-card">All Status</option>
+                <option value="Active" className="bg-card">Active</option>
+                <option value="Inactive" className="bg-card">Inactive</option>
               </select>
               <ChevronDown className="absolute right-4 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted pointer-events-none" />
             </div>
@@ -529,7 +533,7 @@ export const UserManager: React.FC = () => {
           {loading ? (
             <div className="p-16 flex flex-col items-center justify-center gap-4 text-muted">
               <RefreshCw className="w-8 h-8 animate-spin text-primary" />
-              <p className="text-xs font-black uppercase tracking-widest">Memuat Direktori Personel...</p>
+              <p className="text-xs font-semibold">Memuat Direktori Personel...</p>
             </div>
           ) : filteredUsers.length === 0 ? (
             <div className="p-16 text-center text-muted">
@@ -539,7 +543,7 @@ export const UserManager: React.FC = () => {
           ) : (
             <table className="w-full text-left">
               <thead>
-                <tr className="border-b border-white/5 text-[9px] font-black text-muted uppercase tracking-[0.2em]">
+                <tr className="border-b border-line text-xs font-semibold text-muted">
                   <th className="px-8 py-6">Personnel Info</th>
                   <th className="px-8 py-6">Governance/Role</th>
                   <th className="px-8 py-6">Network/Partner</th>
@@ -548,46 +552,46 @@ export const UserManager: React.FC = () => {
                   <th className="px-8 py-6 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/5">
+              <tbody className="divide-y divide-line">
                 {filteredUsers.map((user) => (
                   <tr
                     key={user.id}
                     className={cn(
-                      "group hover:bg-white/5 transition-all",
+                      "group hover:bg-baby/50 transition-all",
                       user.status === 'Inactive' && "opacity-40 grayscale"
                     )}
                   >
                     <td className="px-8 py-5">
                       <div className="flex items-center gap-4">
-                        <div className="w-12 h-12 rounded-2xl bg-white/5 flex items-center justify-center text-[#FFB800] font-black border border-white/5 group-hover:border-primary/40 transition-all">
+                        <div className="w-12 h-12 rounded-2xl bg-well flex items-center justify-center text-primary font-semibold border border-line group-hover:border-primary/40 transition-all">
                           {user.name.charAt(0)}
                         </div>
                         <div>
                           <div className="flex items-center gap-2">
-                            <span className="text-sm font-black text-foreground tracking-tight uppercase">{user.name}</span>
+                            <span className="text-sm font-semibold text-foreground tracking-tight">{user.name}</span>
                             {user.isSimulated && (
-                              <span className="text-[8px] font-black px-2 py-0.5 rounded bg-white/5 text-muted border border-white/10 uppercase tracking-widest">
+                              <span className="text-xs font-semibold px-2 py-0.5 rounded bg-well text-muted border border-line">
                                 SIMULASI
                               </span>
                             )}
                           </div>
-                          <div className="text-[10px] text-muted font-black uppercase tracking-widest opacity-60">{user.email}</div>
+                          <div className="text-xs text-muted font-semibold opacity-60">{user.email}</div>
                         </div>
                       </div>
                     </td>
                     <td className="px-8 py-5">
                       <div className={cn(
-                        "inline-flex items-center gap-2 px-3 py-1 rounded-full text-[9px] font-black border uppercase tracking-widest",
-                        user.role === 'Super Admin' ? "bg-[#FFB800]/10 border-[#FFB800]/20 text-[#FFB800]" :
-                        user.role === 'Admin Mitra' ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400" :
-                        "bg-white/5 border-white/10 text-muted"
+                        "inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold border",
+                        user.role === 'Super Admin' ? "bg-sky/10 border-primary/20 text-primary" :
+                        user.role === 'Admin Mitra' ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-700" :
+                        "bg-well border-line text-muted"
                       )}>
                         {user.role}
                       </div>
                     </td>
                     <td className="px-8 py-5">
-                      <div className="text-[10px] font-black text-foreground uppercase tracking-widest">{user.partner}</div>
-                      <div className="text-[8px] font-bold text-muted uppercase tracking-wider">{user.serviceMode}</div>
+                      <div className="text-xs font-semibold text-foreground">{user.partner}</div>
+                      <div className="text-xs font-bold text-muted">{user.serviceMode}</div>
                     </td>
                     <td className="px-8 py-5">
                       <div className="flex flex-wrap gap-1.5 max-w-xs">
@@ -595,13 +599,13 @@ export const UserManager: React.FC = () => {
                           user.assignedKiosks.map((kiosk, idx) => (
                             <span
                               key={idx}
-                              className="text-[8px] px-2.5 py-1 bg-white/5 text-muted border border-white/10 rounded-lg font-bold uppercase tracking-wider"
+                              className="text-xs px-2.5 py-1 bg-well text-muted border border-line rounded-lg font-bold"
                             >
                               {kiosk}
                             </span>
                           ))
                         ) : (
-                          <span className="text-[9px] text-muted italic">Tidak ada kiosk</span>
+                          <span className="text-xs text-muted italic">Tidak ada kiosk</span>
                         )}
                       </div>
                     </td>
@@ -610,23 +614,23 @@ export const UserManager: React.FC = () => {
                         <div className="flex items-center gap-2">
                           <div className={cn(
                             "w-1.5 h-1.5 rounded-full",
-                            user.status === 'Active' ? "bg-emerald-400 animate-pulse" : "bg-white/20"
+                            user.status === 'Active' ? "bg-emerald-600 animate-pulse" : "bg-baby/60"
                           )} />
                           <span className={cn(
-                            "text-[9px] font-black uppercase tracking-widest",
-                            user.status === 'Active' ? "text-emerald-400" : "text-muted"
+                            "text-xs font-semibold",
+                            user.status === 'Active' ? "text-emerald-700" : "text-muted"
                           )}>
                             {user.status === 'Active' ? 'Verified Online' : 'System Offline'}
                           </span>
                         </div>
-                        <span className="text-[8px] text-muted font-black uppercase opacity-40">Sync: {user.lastActive}</span>
+                        <span className="text-xs text-muted font-semibold opacity-40">Sync: {user.lastActive}</span>
                       </div>
                     </td>
                     <td className="px-8 py-5 text-right">
                       <div className="flex items-center justify-end gap-3">
                         <button
                           onClick={() => handleOpenModal(user)}
-                          className="p-3 bg-white/5 hover:bg-[#FFB800]/10 hover:text-[#FFB800] rounded-2xl transition-all text-muted"
+                          className="p-3 bg-well hover:bg-sky/10 hover:text-primary rounded-2xl transition-all text-muted"
                           title="Modify"
                         >
                           <Edit2 className="w-4 h-4" />
@@ -636,8 +640,8 @@ export const UserManager: React.FC = () => {
                           className={cn(
                             "p-3 rounded-2xl transition-all",
                             user.status === 'Active'
-                              ? "bg-white/5 text-muted hover:bg-red-500/10 hover:text-red-400"
-                              : "bg-white/5 text-muted hover:bg-emerald-500/10 hover:text-emerald-400"
+                              ? "bg-well text-muted hover:bg-red-500/10 hover:text-red-700"
+                              : "bg-well text-muted hover:bg-emerald-500/10 hover:text-emerald-700"
                           )}
                           title={user.status === 'Active' ? "Disable Access (Simulated)" : "Grant Access (Simulated)"}
                         >
@@ -649,23 +653,23 @@ export const UserManager: React.FC = () => {
                               e.stopPropagation();
                               setActiveDropdownId(activeDropdownId === user.id ? null : user.id);
                             }}
-                            className="p-3 bg-white/5 text-muted hover:text-foreground transition-all rounded-2xl cursor-pointer"
+                            className="p-3 bg-well text-muted hover:text-foreground transition-all rounded-2xl cursor-pointer"
                           >
                             <MoreVertical className="w-4 h-4" />
                           </button>
                           <div className={cn(
-                            "absolute right-0 bottom-full mb-3 w-48 bg-[#1E293B] border border-white/5 p-2 z-50 shadow-2xl rounded-2xl transition-all",
+                            "absolute right-0 bottom-full mb-3 w-48 bg-card border border-line p-2 z-50 shadow-soft rounded-2xl transition-all",
                             activeDropdownId === user.id ? "block" : "hidden"
                           )}>
                             <button
                               onClick={() => handleResetPassword(user.email)}
-                              className="w-full flex items-center gap-3 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-muted hover:text-foreground hover:bg-white/5 rounded-xl transition-all cursor-pointer"
+                              className="w-full flex items-center gap-3 px-4 py-3 text-xs font-semibold text-muted hover:text-foreground hover:bg-baby/50 rounded-xl transition-all cursor-pointer"
                             >
                               <Key className="w-4 h-4" /> New Credentials
                             </button>
                             <button
                               onClick={() => handleDeleteUser(user.id)}
-                              className="w-full flex items-center gap-3 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-red-400 hover:text-white hover:bg-red-500 rounded-xl transition-all cursor-pointer"
+                              className="w-full flex items-center gap-3 px-4 py-3 text-xs font-semibold text-red-700 hover:text-white hover:bg-red-500 rounded-xl transition-all cursor-pointer"
                             >
                               <Trash2 className="w-4 h-4" /> Hapus User
                             </button>
@@ -685,42 +689,42 @@ export const UserManager: React.FC = () => {
         {/* Role & Permission Matrix */}
         <div className="lg:col-span-2 space-y-6">
           <div className="flex items-center gap-4">
-            <Shield className="w-6 h-6 text-[#FFB800]" />
-            <h2 className="text-xl font-black uppercase tracking-tighter text-foreground">Permission Matrix</h2>
+            <Shield className="w-6 h-6 text-primary" />
+            <h2 className="text-xl font-semibold text-foreground">Permission Matrix</h2>
           </div>
 
-          <div className="bg-[#1E293B] border border-white/5 rounded-[3rem] shadow-2xl overflow-hidden p-8">
+          <div className="bg-card border border-line rounded-3xl shadow-soft overflow-hidden p-8">
             <div className="overflow-x-auto">
               <table className="w-full text-left">
                 <thead>
-                  <tr className="border-b border-white/5 text-[9px] font-black text-muted uppercase tracking-[0.2em] bg-black/10">
+                  <tr className="border-b border-line text-xs font-semibold text-muted bg-well">
                     <th className="px-6 py-5 rounded-tl-3xl">System Module</th>
                     <th className="px-6 py-5 text-center">Super Admin</th>
                     <th className="px-6 py-5 text-center">Admin Mitra</th>
                     <th className="px-6 py-5 text-center rounded-tr-3xl">Viewer</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-white/5">
+                <tbody className="divide-y divide-line">
                   {PERMISSION_MATRIX.map((p, idx) => (
-                    <tr key={idx} className="hover:bg-white/5 transition-all">
-                      <td className="px-6 py-4 text-[10px] font-black text-foreground uppercase tracking-widest">{p.feature}</td>
+                    <tr key={idx} className="hover:bg-baby/50 transition-all">
+                      <td className="px-6 py-4 text-xs font-semibold text-foreground">{p.feature}</td>
                       <td className="px-6 py-4 text-center">
-                        <span className="text-[8px] font-black px-3 py-1 rounded-full bg-[#FFB800]/10 text-[#FFB800] border border-[#FFB800]/20 uppercase tracking-widest">
+                        <span className="text-xs font-semibold px-3 py-1 rounded-full bg-sky/10 text-primary border border-primary/20">
                           {p.super}
                         </span>
                       </td>
                       <td className="px-6 py-4 text-center">
                         <span className={cn(
-                          "text-[8px] font-black px-3 py-1 rounded-full border uppercase tracking-widest",
-                          p.mitra === 'No Access' ? "bg-red-500/10 border-red-500/20 text-red-400" : "bg-blue-500/10 border-blue-500/20 text-blue-400"
+                          "text-xs font-semibold px-3 py-1 rounded-full border",
+                          p.mitra === 'No Access' ? "bg-red-500/10 border-red-500/20 text-red-700" : "bg-blue-500/10 border-blue-500/20 text-primary"
                         )}>
                           {p.mitra}
                         </span>
                       </td>
                       <td className="px-6 py-4 text-center">
                         <span className={cn(
-                          "text-[8px] font-black px-3 py-1 rounded-full border uppercase tracking-widest",
-                          p.viewer === 'No Access' ? "bg-red-500/10 border-red-500/20 text-red-400" : "bg-white/5 border-white/10 text-muted"
+                          "text-xs font-semibold px-3 py-1 rounded-full border",
+                          p.viewer === 'No Access' ? "bg-red-500/10 border-red-500/20 text-red-700" : "bg-well border-line text-muted"
                         )}>
                           {p.viewer}
                         </span>
@@ -737,46 +741,46 @@ export const UserManager: React.FC = () => {
         <div className="space-y-6">
           <div className="flex items-center gap-4">
             <Zap className="w-6 h-6 text-primary" />
-            <h2 className="text-xl font-black uppercase tracking-tighter text-foreground">Simulation</h2>
+            <h2 className="text-xl font-semibold text-foreground">Simulation</h2>
           </div>
 
-          <div className="bg-[#1E293B] border border-white/5 rounded-[3rem] shadow-2xl p-10 relative overflow-hidden group">
-            <div className="absolute top-0 right-0 w-48 h-48 bg-primary/5 blur-[80px] -translate-y-24 translate-x-24 rounded-full group-hover:bg-primary/10 transition-all duration-1000" />
+          <div className="bg-card border border-line rounded-3xl shadow-soft p-10 relative overflow-hidden group">
+            <div className="absolute top-0 right-0 w-48 h-48 bg-sky/5 blur-[80px] -translate-y-24 translate-x-24 rounded-full group-hover:bg-sky/10 transition-all duration-1000" />
 
             <div className="space-y-8 relative z-10">
               <div className="space-y-4">
-                <label className="text-[9px] font-black text-muted uppercase tracking-[0.3em] ml-1">Identity Simulation</label>
+                <label className="text-xs font-semibold text-muted ml-1">Identity Simulation</label>
                 <div className="relative">
                   <select
                     value={currentUserSim}
                     onChange={(e) => setCurrentUserSim(e.target.value)}
-                    className="w-full bg-black/20 border border-white/5 rounded-2xl px-6 py-4 outline-none focus:border-primary/40 appearance-none font-black text-xs text-foreground uppercase tracking-widest cursor-pointer"
+                    className="w-full bg-well border border-line rounded-2xl px-6 py-4 outline-none focus:border-primary/40 appearance-none font-semibold text-xs text-foreground cursor-pointer"
                   >
                     {users.map(u => (
-                      <option key={u.id} value={u.name} className="bg-[#1E293B]">{u.name.toUpperCase()} / {u.role.toUpperCase()}</option>
+                      <option key={u.id} value={u.name} className="bg-card">{u.name.toUpperCase()} / {u.role.toUpperCase()}</option>
                     ))}
                   </select>
                   <ChevronDown className="absolute right-6 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
                 </div>
               </div>
 
-              <div className="p-8 rounded-[2rem] bg-black/40 border border-white/5 space-y-6 backdrop-blur-xl">
+              <div className="p-8 rounded-3xl bg-well border border-line space-y-6 backdrop-blur-xl">
                 <div className="flex items-center gap-4">
-                  <div className="w-10 h-10 rounded-2xl bg-primary/10 flex items-center justify-center text-primary border border-primary/20">
+                  <div className="w-10 h-10 rounded-2xl bg-sky/10 flex items-center justify-center text-primary border border-primary/20">
                     <Info className="w-5 h-5" />
                   </div>
-                  <span className="text-[10px] font-black text-primary uppercase tracking-[0.2em]">Policy Intelligence</span>
+                  <span className="text-xs font-semibold text-primary">Policy Intelligence</span>
                 </div>
-                <p className="text-[11px] text-muted leading-relaxed font-bold uppercase tracking-wider">
+                <p className="text-xs text-muted leading-relaxed font-bold">
                   {currentSimUser.role === 'Super Admin' && "Governance Node: Full administrative authority over all partners, kiosks, users, systems, and cryptographic protocols."}
                   {currentSimUser.role === 'Admin Mitra' && "Partner Node: Restricted authority limited to owned business vertical, assigned kiosk infrastructure, and local assets."}
                   {currentSimUser.role === 'Viewer' && "Observer Node: Read-only access to analytics telemetry without modification privileges to platform state."}
                 </p>
-                <div className="pt-4 border-t border-white/5">
-                  <div className="text-[8px] font-black text-muted uppercase tracking-[0.3em] mb-4">Core Privileges:</div>
+                <div className="pt-4 border-t border-line">
+                  <div className="text-xs font-semibold text-muted mb-4">Core Privileges:</div>
                   <div className="flex flex-wrap gap-2">
                     {roles.find(r => r.name === currentSimUser.role)?.access.slice(0, 4).map((a, i) => (
-                      <span key={i} className="text-[8px] px-3 py-1.5 bg-primary/5 text-primary rounded-xl border border-primary/20 font-black uppercase tracking-widest">
+                      <span key={i} className="text-xs px-3 py-1.5 bg-sky/5 text-primary rounded-xl border border-primary/20 font-semibold">
                         {a}
                       </span>
                     ))}
@@ -797,7 +801,7 @@ export const UserManager: React.FC = () => {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={handleCloseModal}
-              className="absolute inset-0 bg-black/90 backdrop-blur-md"
+              className="absolute inset-0 bg-navy/65 backdrop-blur-md"
             />
             <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
@@ -807,13 +811,13 @@ export const UserManager: React.FC = () => {
             >
               <button
                 onClick={handleCloseModal}
-                className="absolute top-6 right-6 text-muted hover:text-white transition-colors"
+                className="absolute top-6 right-6 text-muted hover:text-foreground transition-colors"
               >
                 <X className="w-6 h-6" />
               </button>
 
               <div className="flex items-center gap-3 mb-8">
-                <div className="p-3 bg-primary/10 rounded-xl">
+                <div className="p-3 bg-sky/10 rounded-xl">
                   {editingUser ? <Edit2 className="w-6 h-6 text-primary" /> : <UserPlus className="w-6 h-6 text-primary" />}
                 </div>
                 <div>
@@ -827,37 +831,37 @@ export const UserManager: React.FC = () => {
               </div>
 
               {/* Safe Simulation notice inside modal */}
-              <div className="mb-6 p-4 rounded-2xl bg-primary/10 border border-primary/20 flex items-center gap-3">
+              <div className="mb-6 p-4 rounded-2xl bg-sky/10 border border-primary/20 flex items-center gap-3">
                 <Sparkles className="w-5 h-5 text-primary shrink-0" />
-                <p className="text-[11px] font-bold text-foreground">
-                  <span className="text-primary font-black uppercase">SAFE SIMULATION:</span> Operasi pembuatan dan perubahan akun dijalankan secara aman pada memori lokal untuk melindungi basis data produksi.
+                <p className="text-xs font-bold text-foreground">
+                  <span className="text-primary font-semibold">SAFE SIMULATION:</span> Operasi pembuatan dan perubahan akun dijalankan secara aman pada memori lokal untuk melindungi basis data produksi.
                 </p>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div className="space-y-2">
-                  <label className="text-[10px] font-extrabold text-muted uppercase tracking-widest">
-                    Full Name <span className="text-red-400">*</span>
+                  <label className="text-xs font-semibold text-muted">
+                    Full Name <span className="text-red-700">*</span>
                   </label>
                   <input
                     type="text"
                     placeholder="e.g. Budi Santoso"
                     value={formData.name}
                     onChange={(e) => setFormData(prev => ({ ...prev, name: e.target.value }))}
-                    className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 outline-none focus:border-primary/40 text-sm font-bold text-foreground"
+                    className="w-full bg-well border border-line rounded-xl px-4 py-3 outline-none focus:border-primary/40 text-sm font-bold text-foreground"
                   />
                 </div>
 
                 <div className="space-y-2">
-                  <label className="text-[10px] font-extrabold text-muted uppercase tracking-widest">
-                    Email Address <span className="text-red-400">*</span>
+                  <label className="text-xs font-semibold text-muted">
+                    Email Address <span className="text-red-700">*</span>
                   </label>
                   <input
                     type="email"
                     placeholder="name@company.com"
                     value={formData.email}
                     onChange={(e) => setFormData(prev => ({ ...prev, email: e.target.value }))}
-                    className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 outline-none focus:border-primary/40 text-sm font-bold text-foreground"
+                    className="w-full bg-well border border-line rounded-xl px-4 py-3 outline-none focus:border-primary/40 text-sm font-bold text-foreground"
                   />
                 </div>
 
@@ -865,14 +869,14 @@ export const UserManager: React.FC = () => {
                 {!editingUser && formData.role === 'Admin Mitra' && (
                   <div className="md:col-span-2 space-y-2">
                     <div className="flex items-center justify-between">
-                      <label className="text-[10px] font-extrabold text-muted uppercase tracking-widest flex items-center gap-2">
+                      <label className="text-xs font-semibold text-muted flex items-center gap-2">
                         <Lock className="w-3.5 h-3.5 text-primary" />
-                        Password Akun Mitra <span className="text-red-400">*</span>
+                        Password Akun Mitra <span className="text-red-700">*</span>
                       </label>
                       <button
                         type="button"
                         onClick={handleGeneratePassword}
-                        className="text-[9px] font-black uppercase text-primary hover:underline flex items-center gap-1.5"
+                        className="text-xs font-semibold text-primary hover:underline flex items-center gap-1.5"
                       >
                         <Zap className="w-3 h-3" /> Generate Secure Password
                       </button>
@@ -883,7 +887,7 @@ export const UserManager: React.FC = () => {
                         placeholder="Minimal 8 karakter"
                         value={formData.password}
                         onChange={(e) => setFormData(prev => ({ ...prev, password: e.target.value }))}
-                        className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 pr-12 outline-none focus:border-primary/40 text-sm font-bold text-foreground font-mono"
+                        className="w-full bg-well border border-line rounded-xl px-4 py-3 pr-12 outline-none focus:border-primary/40 text-sm font-bold text-foreground font-mono"
                       />
                       <button
                         type="button"
@@ -893,14 +897,14 @@ export const UserManager: React.FC = () => {
                         {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
                     </div>
-                    <p className="text-[9px] text-muted italic">
+                    <p className="text-xs text-muted italic">
                       * Password akan di-hash menggunakan bcrypt(salt 10) di backend. Password tidak disimpan plain-text di browser.
                     </p>
                   </div>
                 )}
 
                 <div className="space-y-2">
-                  <label className="text-[10px] font-extrabold text-muted uppercase tracking-widest">Role</label>
+                  <label className="text-xs font-semibold text-muted">Role</label>
                   <div className="relative">
                     <select
                       value={formData.role}
@@ -912,19 +916,19 @@ export const UserManager: React.FC = () => {
                           partner: newRole === 'Super Admin' ? 'All Partners' : (prev.partner === 'All Partners' ? '' : prev.partner)
                         }));
                       }}
-                      className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 outline-none focus:border-primary/40 appearance-none font-bold text-sm text-foreground cursor-pointer"
+                      className="w-full bg-well border border-line rounded-xl px-4 py-3 outline-none focus:border-primary/40 appearance-none font-bold text-sm text-foreground cursor-pointer"
                     >
-                      <option value="Admin Mitra" className="bg-[#1E293B]">Admin Mitra (Partner)</option>
-                      <option value="Super Admin" className="bg-[#1E293B]">Super Admin (Governance)</option>
-                      <option value="Viewer" className="bg-[#1E293B]">Viewer (Read-only)</option>
+                      <option value="Admin Mitra" className="bg-card">Admin Mitra (Partner)</option>
+                      <option value="Super Admin" className="bg-card">Super Admin (Governance)</option>
+                      <option value="Viewer" className="bg-card">Viewer (Read-only)</option>
                     </select>
                     <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
                   </div>
                 </div>
 
                 <div className="space-y-2">
-                  <label className="text-[10px] font-extrabold text-muted uppercase tracking-widest">
-                    Business / Partner Name {formData.role !== 'Super Admin' && <span className="text-red-400">*</span>}
+                  <label className="text-xs font-semibold text-muted">
+                    Business / Partner Name {formData.role !== 'Super Admin' && <span className="text-red-700">*</span>}
                   </label>
                   <input
                     type="text"
@@ -932,45 +936,45 @@ export const UserManager: React.FC = () => {
                     disabled={formData.role === 'Super Admin'}
                     value={formData.partner}
                     onChange={(e) => setFormData(prev => ({ ...prev, partner: e.target.value }))}
-                    className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 outline-none focus:border-primary/40 text-sm font-bold disabled:opacity-50 text-foreground"
+                    className="w-full bg-well border border-line rounded-xl px-4 py-3 outline-none focus:border-primary/40 text-sm font-bold disabled:opacity-50 text-foreground"
                   />
                 </div>
 
                 <div className="space-y-2">
-                  <label className="text-[10px] font-extrabold text-muted uppercase tracking-widest">Service Mode</label>
+                  <label className="text-xs font-semibold text-muted">Service Mode</label>
                   <div className="relative">
                     <select
                       value={formData.serviceMode}
                       onChange={(e) => setFormData(prev => ({ ...prev, serviceMode: e.target.value as ServiceMode }))}
-                      className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 outline-none focus:border-primary/40 appearance-none font-bold text-sm text-foreground cursor-pointer"
+                      className="w-full bg-well border border-line rounded-xl px-4 py-3 outline-none focus:border-primary/40 appearance-none font-bold text-sm text-foreground cursor-pointer"
                     >
-                      <option value="Self-managed" className="bg-[#1E293B]">Self-managed</option>
-                      <option value="Managed by Uni Inside" className="bg-[#1E293B]">Managed by Uni Inside</option>
-                      <option value="View Only" className="bg-[#1E293B]">View Only</option>
-                      <option value="Platform Owner" className="bg-[#1E293B]">Platform Owner</option>
-                      <option value="Managed Support" className="bg-[#1E293B]">Managed Support</option>
+                      <option value="Self-managed" className="bg-card">Self-managed</option>
+                      <option value="Managed by Uni Inside" className="bg-card">Managed by Uni Inside</option>
+                      <option value="View Only" className="bg-card">View Only</option>
+                      <option value="Platform Owner" className="bg-card">Platform Owner</option>
+                      <option value="Managed Support" className="bg-card">Managed Support</option>
                     </select>
                     <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
                   </div>
                 </div>
 
                 <div className="space-y-2">
-                  <label className="text-[10px] font-extrabold text-muted uppercase tracking-widest">Account Status</label>
+                  <label className="text-xs font-semibold text-muted">Account Status</label>
                   <div className="relative">
                     <select
                       value={formData.status}
                       onChange={(e) => setFormData(prev => ({ ...prev, status: e.target.value as 'Active' | 'Inactive' }))}
-                      className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 outline-none focus:border-primary/40 appearance-none font-bold text-sm text-foreground cursor-pointer"
+                      className="w-full bg-well border border-line rounded-xl px-4 py-3 outline-none focus:border-primary/40 appearance-none font-bold text-sm text-foreground cursor-pointer"
                     >
-                      <option value="Active" className="bg-[#1E293B]">Active (Akses Diberikan)</option>
-                      <option value="Inactive" className="bg-[#1E293B]">Inactive (Akses Dinonaktifkan)</option>
+                      <option value="Active" className="bg-card">Active (Akses Diberikan)</option>
+                      <option value="Inactive" className="bg-card">Inactive (Akses Dinonaktifkan)</option>
                     </select>
                     <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
                   </div>
                 </div>
 
                 <div className="md:col-span-2 space-y-2">
-                  <label className="text-[10px] font-extrabold text-muted uppercase tracking-widest">
+                  <label className="text-xs font-semibold text-muted">
                     Assigned Kiosks (Relational Ownership)
                   </label>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -997,28 +1001,28 @@ export const UserManager: React.FC = () => {
                             }));
                           }}
                           className={cn(
-                            "px-3 py-2.5 rounded-xl border text-[10px] font-bold text-left transition-all",
+                            "px-3 py-2.5 rounded-xl border text-xs font-bold text-left transition-all",
                             isSelected
-                              ? "bg-primary/20 border-primary/40 text-primary"
-                              : "bg-white/5 border-white/10 text-muted hover:border-white/20"
+                              ? "bg-sky/20 border-primary/40 text-primary"
+                              : "bg-well border-line text-muted hover:border-sky"
                           )}
                         >
-                          <div className="font-black text-foreground">{k.name}</div>
-                          <div className="text-[8px] text-muted font-mono">{k.id} • {k.location}</div>
+                          <div className="font-semibold text-foreground">{k.name}</div>
+                          <div className="text-xs text-muted font-mono">{k.id} • {k.location}</div>
                         </button>
                       );
                     })}
                   </div>
-                  <p className="text-[9px] text-muted italic">* Super Admins otomatis memiliki akses ke seluruh kiosk.</p>
+                  <p className="text-xs text-muted italic">* Super Admins otomatis memiliki akses ke seluruh kiosk.</p>
                 </div>
 
                 <div className="md:col-span-2 space-y-2">
-                  <label className="text-[10px] font-extrabold text-muted uppercase tracking-widest">Internal Notes</label>
+                  <label className="text-xs font-semibold text-muted">Internal Notes</label>
                   <textarea
                     placeholder="Tambahkan catatan khusus untuk akun personel ini..."
                     value={formData.notes}
                     onChange={(e) => setFormData(prev => ({ ...prev, notes: e.target.value }))}
-                    className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 outline-none focus:border-primary/40 text-sm font-medium min-h-[80px] resize-none text-foreground"
+                    className="w-full bg-well border border-line rounded-xl px-4 py-3 outline-none focus:border-primary/40 text-sm font-medium min-h-[80px] resize-none text-foreground"
                   />
                 </div>
               </div>
@@ -1027,7 +1031,7 @@ export const UserManager: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleCloseModal}
-                  className="flex-1 py-3 bg-white/5 border border-white/10 text-foreground font-bold rounded-xl hover:bg-white/10 transition-all font-display"
+                  className="flex-1 py-3 bg-well border border-line text-foreground font-bold rounded-xl hover:bg-baby/50 transition-all font-display"
                 >
                   Cancel
                 </button>
@@ -1035,7 +1039,7 @@ export const UserManager: React.FC = () => {
                   type="button"
                   disabled={isSubmitting}
                   onClick={handleSaveUser}
-                  className="flex-1 py-3 bg-primary text-white font-bold rounded-xl shadow-[0_4px_15px_rgba(255,140,102,0.3)] hover:scale-[1.02] active:scale-[0.98] transition-all font-display flex items-center justify-center gap-2 disabled:opacity-50"
+                  className="flex-1 py-3 bg-primary text-primary-foreground font-bold rounded-xl hover:scale-[1.02] active:scale-[0.98] transition-all font-display flex items-center justify-center gap-2 disabled:opacity-50"
                 >
                   {isSubmitting ? (
                     <RefreshCw className="w-5 h-5 animate-spin" />

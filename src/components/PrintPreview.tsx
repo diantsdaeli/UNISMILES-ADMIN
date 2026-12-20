@@ -13,7 +13,10 @@ import {
 } from 'lucide-react';
 import {
   previewPlan,
-  renderPrintBitmap,
+  drawRect,
+  ditherToBlackAndWhite,
+  ONE_BIT_THRESHOLD,
+  NIIMBOT_B1_PRO_PROFILE,
   inkSummary,
   findPaper,
   applyAdjust,
@@ -61,6 +64,20 @@ function samplePattern(sx: number, sy: number, w: number, h: number): [number, n
   return diPenggaris ? [110, 110, 110] : [v, v, v];
 }
 
+/** Gambar uji bawaan bila belum ada foto: penggaris tiap 5 mm dan gradasi abu-abu. */
+function polaUji(w: number, h: number): HTMLCanvasElement {
+  const kanvas = document.createElement('canvas');
+  kanvas.width = w;
+  kanvas.height = h;
+  const ctx = kanvas.getContext('2d')!;
+  const gambar = ctx.createImageData(w, h);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) gambar.data.set([...samplePattern(x, y, w, h), 255], (y * w + x) * 4);
+  }
+  ctx.putImageData(gambar, 0, 0);
+  return kanvas;
+}
+
 export const PrintPreview: React.FC<PrintPreviewProps> = ({
   paperSize,
   margin,
@@ -86,7 +103,8 @@ export const PrintPreview: React.FC<PrintPreviewProps> = ({
   const [kameraGalat, setKameraGalat] = useState<string | null>(null);
 
   const profile = useMemo(
-    () => resolvePrinterProfile(adapter, printerName, paperSize),
+    // Di luar printer sistem, photobooth selalu mencetak ke NIIMBOT B1 Pro.
+    () => (['windows', 'cups'].includes(String(adapter)) ? resolvePrinterProfile(adapter, printerName, paperSize) : NIIMBOT_B1_PRO_PROFILE),
     [adapter, printerName, paperSize]
   );
 
@@ -96,7 +114,6 @@ export const PrintPreview: React.FC<PrintPreviewProps> = ({
   );
   const ringkas = useMemo(() => inkSummary(plan), [plan]);
   const kertas = useMemo(() => findPaper(paperSize), [paperSize]);
-  const adaPenyesuaian = brightness !== 100 || contrast !== 100 || saturation !== 100;
   const grayscaleLabel = GRAYSCALE_OPTIONS.find((o) => o.value === grayscale)?.label || grayscale;
 
   const dpiSumber = useMemo(
@@ -189,49 +206,37 @@ export const PrintPreview: React.FC<PrintPreviewProps> = ({
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    // 1. Susun bitmap dither jalur cetak WYSIWYG
-    const data = new Uint8ClampedArray(plan.canvasW * plan.canvasH * 4).fill(255);
-    const imgW = foto ? foto.naturalWidth : plan.canvasW;
-    const imgH = foto ? foto.naturalHeight : plan.canvasH;
-
-    let sumber: { data: Uint8ClampedArray; width: number; height: number } | null = null;
-    if (foto) {
-      const s = document.createElement('canvas');
-      s.width = imgW;
-      s.height = imgH;
-      const sc = s.getContext('2d', { willReadFrequently: true });
-      if (sc) {
-        sc.drawImage(foto, 0, 0, imgW, imgH);
-        sumber = sc.getImageData(0, 0, imgW, imgH);
-      }
-    }
-
-    const mentah = (sx: number, sy: number): [number, number, number] => {
-      if (sumber) {
-        const i = (sy * sumber.width + sx) * 4;
-        return [sumber.data[i], sumber.data[i + 1], sumber.data[i + 2]];
-      }
-      return samplePattern(sx, sy, imgW, imgH);
-    };
-
-    const sample = adaPenyesuaian
-      ? (sx: number, sy: number) => applyAdjust(mentah(sx, sy), brightness, contrast, saturation)
-      : mentah;
-
-    renderPrintBitmap(
-      { data, width: plan.canvasW, height: plan.canvasH },
-      { plan, fitMode, imgW, imgH, sample, grayscale, sharpen }
-    );
-
-    // 2. Render ke canvas dengan perbesaran ZOOM tanpa smoothing
+    // 1. Langkahnya sama dengan prepareCanvas() di photobooth: latar putih, filter
+    //    dari Admin, potong ke kotak cetak, lalu ubah menjadi titik hitam-putih.
     const sumberKanvas = document.createElement('canvas');
     sumberKanvas.width = plan.canvasW;
     sumberKanvas.height = plan.canvasH;
-    const sCtx = sumberKanvas.getContext('2d');
-    if (sCtx) {
-      sCtx.putImageData(new ImageData(data, plan.canvasW, plan.canvasH), 0, 0);
-    }
+    const sCtx = sumberKanvas.getContext('2d', { willReadFrequently: true });
+    if (!sCtx) return;
+    sCtx.fillStyle = '#ffffff';
+    sCtx.fillRect(0, 0, plan.canvasW, plan.canvasH);
+    const gambar = foto ?? polaUji(plan.canvasW, plan.canvasH);
+    const r = drawRect(fitMode, plan.box, foto?.naturalWidth ?? plan.canvasW, foto?.naturalHeight ?? plan.canvasH);
+    const filterDidukung = 'filter' in sCtx;
+    sCtx.save();
+    if (filterDidukung) sCtx.filter = `brightness(${brightness}%) contrast(${contrast}%) saturate(${saturation}%)`;
+    sCtx.beginPath();
+    sCtx.rect(plan.box.x, plan.box.y, plan.box.w, plan.box.h);
+    sCtx.clip();
+    sCtx.drawImage(gambar, r.dx, r.dy, r.dw, r.dh);
+    sCtx.restore();
 
+    const bitmap = sCtx.getImageData(0, 0, plan.canvasW, plan.canvasH);
+    if (!filterDidukung) {
+      // Safari lama: hitung filternya sendiri.
+      for (let i = 0; i < bitmap.data.length; i += 4) {
+        bitmap.data.set(applyAdjust([bitmap.data[i], bitmap.data[i + 1], bitmap.data[i + 2]], brightness, contrast, saturation), i);
+      }
+    }
+    ditherToBlackAndWhite(bitmap.data, plan.canvasW, plan.canvasH, ONE_BIT_THRESHOLD, plan.box, grayscale, sharpen);
+    sCtx.putImageData(bitmap, 0, 0);
+
+    // 2. Render ke canvas dengan perbesaran ZOOM tanpa smoothing
     canvas.width = plan.canvasW * ZOOM;
     canvas.height = plan.canvasH * ZOOM;
     const g = canvas.getContext('2d');
@@ -261,31 +266,23 @@ export const PrintPreview: React.FC<PrintPreviewProps> = ({
     // Border kertas luar
     g.strokeStyle = 'rgba(255, 255, 255, 0.3)';
     g.strokeRect(0.5, 0.5, canvas.width - 1, canvas.height - 1);
-  }, [plan, fitMode, brightness, contrast, saturation, adaPenyesuaian, foto, grayscale, sharpen, profile]);
+  }, [plan, fitMode, brightness, contrast, saturation, foto, grayscale, sharpen, profile]);
 
   const exceedsPrinthead = profile.printheadDots < plan.canvasW;
 
   return (
-    <div className="p-6 rounded-3xl bg-black/30 border border-white/5 space-y-5">
+    <div className="p-6 rounded-3xl bg-card border border-line space-y-5">
       {/* Header Preview */}
-      <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3">
+      <div className="flex flex-col gap-4">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <ImageIcon className="w-4 h-4 text-primary" />
-            <span className="text-sm font-black uppercase tracking-wider text-foreground">
-              Simulasi Print Preview (WYSIWYG)
+            <span className="text-sm font-semibold text-foreground">
+              Pratinjau hasil cetak
             </span>
-            <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-widest bg-primary/20 text-primary border border-primary/30">
-              1-Bit Monochrome
-            </span>
-            {!profile.isVerifiedHardware && (
-              <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-widest bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                Estimasi Simulasi
-              </span>
-            )}
           </div>
-          <p className="text-[11px] text-muted font-medium mt-1">
-            Simulasi visual langsung di browser: klip ke kotak cetak, penajaman, dan dithering Floyd-Steinberg 1-bit.
+          <p className="text-xs text-muted font-medium mt-1">
+            Lihat hasil pengaturan di atas tanpa membuang kertas. Rumusnya sama dengan yang dipakai photobooth saat mencetak ke label hitam-putih.
           </p>
         </div>
 
@@ -303,7 +300,7 @@ export const PrintPreview: React.FC<PrintPreviewProps> = ({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="px-3 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 transition-all cursor-pointer"
+            className="px-3 py-2 bg-well hover:bg-baby/50 border border-line rounded-xl text-sm font-semibold flex items-center gap-2 transition-all cursor-pointer"
           >
             <CameraIcon className="w-3.5 h-3.5 text-primary" />
             {foto ? 'Ganti Foto Uji' : 'Upload Foto Uji'}
@@ -313,7 +310,7 @@ export const PrintPreview: React.FC<PrintPreviewProps> = ({
             <button
               type="button"
               onClick={bukaKamera}
-              className="px-3 py-2 bg-primary/10 hover:bg-primary/20 border border-primary/30 text-primary rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 transition-all cursor-pointer"
+              className="px-3 py-2 bg-sky/10 hover:bg-sky/20 border border-primary/30 text-primary rounded-xl text-sm font-semibold flex items-center gap-2 transition-all cursor-pointer"
             >
               <Video className="w-3.5 h-3.5" />
               Capture Kamera
@@ -322,7 +319,7 @@ export const PrintPreview: React.FC<PrintPreviewProps> = ({
             <button
               type="button"
               onClick={tutupKamera}
-              className="px-3 py-2 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400 rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 transition-all cursor-pointer"
+              className="px-3 py-2 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-700 rounded-xl text-sm font-semibold flex items-center gap-2 transition-all cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
               Tutup Kamera
@@ -334,7 +331,7 @@ export const PrintPreview: React.FC<PrintPreviewProps> = ({
               type="button"
               onClick={resetFoto}
               title="Kembali ke pola uji geometris"
-              className="p-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-muted hover:text-foreground transition-all cursor-pointer"
+              className="p-2 bg-well hover:bg-baby/50 border border-line rounded-xl text-muted hover:text-foreground transition-all cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
@@ -344,35 +341,35 @@ export const PrintPreview: React.FC<PrintPreviewProps> = ({
 
       {/* Live Camera Viewfinder Modal / Section */}
       {kameraAktif && (
-        <div className="p-4 rounded-2xl bg-black/60 border border-primary/30 space-y-3 animate-in fade-in duration-200">
+        <div className="p-4 rounded-2xl bg-navy/65 border border-primary/30 space-y-3 animate-in fade-in duration-200">
           <div className="flex items-center justify-between">
             <p className="text-xs font-bold text-foreground flex items-center gap-2">
-              <Video className="w-4 h-4 text-emerald-400 animate-pulse" />
+              <Video className="w-4 h-4 text-emerald-700 animate-pulse" />
               Live Camera Viewfinder (Ambil foto untuk menguji kalibrasi nyata)
             </p>
             <button
               type="button"
               onClick={tutupKamera}
-              className="p-1 hover:bg-white/10 rounded-lg text-muted hover:text-foreground transition-colors"
+              className="p-1 hover:bg-baby/50 rounded-lg text-muted hover:text-foreground transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="relative aspect-video max-h-64 bg-black rounded-xl overflow-hidden border border-white/10 mx-auto">
+          <div className="relative aspect-video max-h-64 bg-black rounded-xl overflow-hidden border border-line mx-auto">
             <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
           </div>
           <div className="flex justify-end gap-2">
             <button
               type="button"
               onClick={tutupKamera}
-              className="px-4 py-2 bg-white/5 hover:bg-white/10 rounded-xl text-[10px] font-black uppercase tracking-widest text-muted"
+              className="px-4 py-2 bg-well hover:bg-baby/50 rounded-xl text-sm font-semibold text-muted"
             >
               Batal
             </button>
             <button
               type="button"
               onClick={ambilGambar}
-              className="px-5 py-2 bg-primary hover:bg-primary/90 text-white rounded-xl text-[10px] font-black uppercase tracking-widest flex items-center gap-2 shadow-lg shadow-primary/20"
+              className="px-5 py-2 bg-primary hover:brightness-110 text-primary-foreground rounded-xl text-sm font-semibold flex items-center gap-2 shadow-soft shadow-primary/20"
             >
               <CameraIcon className="w-3.5 h-3.5" />
               Ambil Frame Ini
@@ -383,104 +380,89 @@ export const PrintPreview: React.FC<PrintPreviewProps> = ({
 
       {/* Error Message for Camera */}
       {kameraGalat && (
-        <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-start gap-3 text-red-300">
+        <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-start gap-3 text-red-700">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          <p className="text-[11px] font-medium leading-relaxed">{kameraGalat}</p>
+          <p className="text-xs font-medium leading-relaxed">{kameraGalat}</p>
         </div>
       )}
 
-      {/* Warning: Physical Printhead Clipping */}
       {exceedsPrinthead && (
-        <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-start gap-3 text-amber-300">
-          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          <div className="text-[11px] space-y-1">
-            <p className="font-bold flex items-center gap-2">
-              Peringatan Lebar Fisik Kepala Cetak ({profile.name}):
-              {!profile.isVerifiedHardware && (
-                <span className="text-[9px] px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/30 uppercase tracking-widest">
-                  Estimasi Simulasi
-                </span>
-              )}
-            </p>
-            <p className="text-amber-200/80 leading-relaxed">
-              Lebar kertas ({ringkas.canvasLabel}) melebihi jangkauan kepala cetak fisik printer ({profile.printheadDots} px = {profile.maxPrintWidthMm} mm). 
-              Garis merah putus-putus menunjukkan batas cetak fisik. Bagian di sebelah kanan garis akan terpotong secara fisik di media cetak.
-            </p>
-            <p className="text-[10px] text-amber-300/70 italic">
-              Sumber verifikasi: {profile.verificationSource}
-            </p>
-          </div>
-        </div>
+        <p className="text-xs text-muted leading-relaxed">
+          Garis merah adalah batas kepala cetak {profile.name} ({profile.maxPrintWidthMm} mm). Bagian kertas di sebelah kanannya memang tidak bisa dicetak.
+        </p>
       )}
 
       {/* Warning: Framed Paper with Zero Margin */}
       {plan.warning && (
-        <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-start gap-3 text-red-300">
+        <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-start gap-3 text-red-700">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          <p className="text-[11px] leading-relaxed font-semibold">{plan.warning}</p>
+          <p className="text-xs leading-relaxed font-semibold">{plan.warning}</p>
         </div>
       )}
 
       {/* Canvas Display */}
-      <div className="flex flex-col lg:flex-row gap-6 items-center lg:items-start justify-center p-6 bg-black/40 rounded-2xl border border-white/5 overflow-auto">
-        <div className="relative shadow-2xl rounded-lg overflow-hidden border border-white/10 bg-white">
-          <canvas ref={canvasRef} className="block max-w-full h-auto" />
+      <div className="space-y-4">
+        <div className="p-5 bg-well rounded-2xl">
+          <canvas ref={canvasRef} className="block mx-auto max-w-full max-h-[460px] w-auto h-auto rounded bg-white" />
         </div>
 
         {/* Technical Data Sidebar */}
-        <div className="w-full lg:w-72 space-y-4 text-[11px]">
-          <div className="p-4 bg-white/5 rounded-2xl border border-white/5 space-y-3">
-            <p className="font-black text-muted uppercase tracking-widest text-[9px] flex items-center gap-1.5">
+        <details className="text-sm">
+          <summary className="cursor-pointer font-semibold text-muted hover:text-foreground">Detail teknis</summary>
+          <div className="mt-3 space-y-4">
+          <div className="p-4 bg-well rounded-2xl border border-line space-y-3">
+            <p className="font-semibold text-muted text-sm flex items-center gap-1.5">
               <Info className="w-3.5 h-3.5 text-primary" /> Geometri Cetak
             </p>
-            <div className="space-y-2 font-mono">
-              <div className="flex justify-between">
+            <div className="space-y-2">
+              <div className="flex justify-between gap-4 text-right">
                 <span className="text-muted">Profil Printer:</span>
                 <span className="text-foreground font-bold">{profile.name}</span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-4 text-right">
                 <span className="text-muted">Kertas (Kanvas):</span>
                 <span className="text-foreground font-bold">{ringkas.canvasLabel}</span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-4 text-right">
                 <span className="text-muted">Ukuran Kertas:</span>
                 <span className="text-foreground font-bold">{kertas?.label || paperSize}</span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-4 text-right">
                 <span className="text-muted">Kotak Aman:</span>
-                <span className="text-cyan-400 font-bold">{ringkas.boxLabel}</span>
+                <span className="text-primary font-bold">{ringkas.boxLabel}</span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-4 text-right">
                 <span className="text-muted">Dimensi Cetak:</span>
                 <span className="text-foreground font-bold">{ringkas.mmLabel}</span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-4 text-right">
                 <span className="text-muted">Headroom Printhead:</span>
-                <span className={ringkas.headroomPx < 0 ? 'text-red-400 font-bold' : 'text-emerald-400 font-bold'}>
+                <span className={ringkas.headroomPx < 0 ? 'text-red-700 font-bold' : 'text-emerald-700 font-bold'}>
                   {ringkas.headroomPx} px
                 </span>
               </div>
             </div>
           </div>
 
-          <div className="p-4 bg-white/5 rounded-2xl border border-white/5 space-y-3">
-            <p className="font-black text-muted uppercase tracking-widest text-[9px] flex items-center gap-1.5">
+          <div className="p-4 bg-well rounded-2xl border border-line space-y-3">
+            <p className="font-semibold text-muted text-sm flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-primary" /> Parameter Kalibrasi Aktif
             </p>
             <div className="space-y-1.5 text-muted">
               <div>Algoritma: <span className="text-foreground font-bold">{grayscaleLabel}</span></div>
               <div>Penajaman: <span className="text-foreground font-bold">{sharpen}%</span></div>
-              <div>Fit Mode: <span className="text-foreground font-bold uppercase">{fitMode}</span></div>
+              <div>Fit Mode: <span className="text-foreground font-bold">{fitMode}</span></div>
               <div>B / C / S: <span className="text-foreground font-bold">{brightness}% / {contrast}% / {saturation}%</span></div>
               {dpiSumber && (
-                <div className="pt-2 border-t border-white/5 text-[10px]">
-                  Resolusi Efektif: <span className={dpiSumber.upscaled ? 'text-amber-400 font-bold' : 'text-emerald-400 font-bold'}>{Math.round(dpiSumber.min)} DPI</span>
+                <div className="pt-2 border-t border-line text-xs">
+                  Resolusi Efektif: <span className={dpiSumber.upscaled ? 'text-amber-800 font-bold' : 'text-emerald-700 font-bold'}>{Math.round(dpiSumber.min)} DPI</span>
                   {dpiSumber.upscaled && ' (Interpolasi)'}
                 </div>
               )}
             </div>
           </div>
-        </div>
+          </div>
+        </details>
       </div>
     </div>
   );

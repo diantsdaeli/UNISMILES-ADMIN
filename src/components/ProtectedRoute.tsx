@@ -19,10 +19,10 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, requir
 
   if (loading) {
     return (
-      <div className="h-screen flex items-center justify-center bg-[#10172A]">
+      <div className="h-screen flex items-center justify-center bg-well">
         <div className="flex flex-col items-center gap-4">
           <div className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin" />
-          <p className="text-xs font-black uppercase tracking-widest text-primary/60">Memverifikasi Sesi...</p>
+          <p className="text-xs font-semibold text-primary">Memverifikasi Sesi...</p>
         </div>
       </div>
     );

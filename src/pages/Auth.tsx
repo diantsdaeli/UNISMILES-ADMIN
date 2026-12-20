@@ -4,6 +4,8 @@ import { Sparkles, User, Lock, ArrowRight, Loader2, AlertCircle, Camera, Zap, Lo
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
 import api, { parseAuthResponse } from '../lib/api';
+import { ThemeToggle } from '../components/ThemeToggle';
+import { Waves } from '../components/Waves';
 import { useAuth } from '../components/AuthProvider';
 import { toast } from 'sonner';
 
@@ -75,48 +77,24 @@ export const Auth: React.FC = () => {
 
   return (
     <div className="min-h-screen w-full flex overflow-hidden font-sans relative">
-      {/* Background Gradient */}
-      <div
-        className="absolute inset-0 z-0"
-        style={{ background: 'linear-gradient(to bottom, #10172A, #223148)' }}
-      />
-
-      {/* Left Panel - Branding */}
-      <div className="hidden lg:flex flex-1 relative flex-col justify-between p-16 overflow-hidden z-10">
+      {/* Panel kiri selalu navy seperti layar awal kiosk */}
+      <div data-theme="dark" className="hidden lg:flex flex-1 items-center justify-center p-16 relative overflow-hidden bg-navy text-cream">
+        <Waves />
         <motion.div
-          initial={{ opacity: 0, y: -20 }}
+          initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          className="flex items-center gap-3"
+          className="relative w-full max-w-md"
         >
-          <div className="w-12 h-12 bg-primary rounded-2xl flex items-center justify-center shadow-lg shadow-black/20 rotate-12">
-            <Camera className="text-[#10172A] w-7 h-7 -rotate-12" />
+          <div className="w-14 h-14 mb-5 rounded-full bg-orange flex items-center justify-center">
+            <Camera className="w-7 h-7 text-navy" />
           </div>
-          <span className="text-2xl font-black tracking-tighter text-foreground uppercase">
-            Uni<span className="text-primary italic">Smiles</span>
-          </span>
+          <p className="font-hand text-8xl leading-none text-lime">UniSmiles</p>
+          <div className="star-rule my-8" aria-hidden />
+          <h1 className="text-4xl leading-tight text-cream">Kelola semua kiosk foto dari satu tempat</h1>
         </motion.div>
-
-        <motion.div
-          initial={{ opacity: 0, x: -50 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 0.8, ease: "easeOut" }}
-        >
-          <h1 className="text-6xl font-display font-black leading-[1.1] mb-6 text-foreground uppercase tracking-tighter">
-            Empower Your <br />
-            <span className="text-primary italic">Kiosk Business.</span>
-          </h1>
-          <p className="text-xl text-muted max-w-md leading-relaxed font-bold">
-            Smart Photo Booth Management Dashboard for high-performance operations.
-          </p>
-        </motion.div>
-
-        <div className="relative">
-          <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.3em] text-primary/40">
-            <div className="w-1 h-1 rounded-full bg-primary" />
-            SECURE ADMIN ACCESS ONLY
-          </div>
-        </div>
       </div>
+
+      <div className="absolute right-6 top-6 z-20"><ThemeToggle /></div>
 
       {/* Right Panel - Form Area */}
       <div className="flex-1 flex items-center justify-center p-8 relative z-10">
@@ -125,19 +103,19 @@ export const Auth: React.FC = () => {
           animate={{ opacity: 1, scale: 1 }}
           className="w-full max-w-md"
         >
-          <div className="bg-[#1E293B] border border-white/5 p-10 shadow-[0_30px_60px_rgba(0,0,0,0.5)] rounded-[3rem]">
+          <div className="bg-card border border-line p-10 rounded-3xl">
             <div className="mb-10">
-              <h2 className="text-3xl font-display font-black mb-2 text-foreground tracking-tight uppercase">
-                {isLogin ? 'WELCOME BACK' : 'CREATE ACCOUNT'}
+              <h2 className="text-3xl font-display font-semibold mb-2 text-foreground tracking-tight">
+                {isLogin ? 'Selamat datang' : 'Buat akun'}
               </h2>
               <p className="text-muted text-sm font-bold">
-                {isLogin ? 'Identify yourself to access the control panel.' : 'Join UniSmiles and start managing your kiosks.'}
+                {isLogin ? 'Masuk untuk membuka dashboard.' : 'Daftar untuk mulai mengelola kiosk.'}
               </p>
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-6">
               <div className="space-y-2">
-                <label className="text-[10px] font-black uppercase tracking-[0.2em] text-primary/60 ml-1">
+                <label className="text-xs font-semibold text-primary ml-1">
                   Username
                 </label>
                 <div className="relative group">
@@ -147,14 +125,14 @@ export const Auth: React.FC = () => {
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="Enter your username"
-                    className="w-full bg-black/20 border border-white/5 rounded-2xl py-4 pl-12 pr-4 outline-none focus:border-primary/40 focus:bg-black/30 transition-all text-sm font-bold text-foreground"
+                    placeholder="Tulis username"
+                    className="w-full bg-well border border-line rounded-2xl py-4 pl-12 pr-4 outline-none focus:border-primary/40 focus:bg-card transition-all text-sm font-bold text-foreground"
                   />
                 </div>
               </div>
 
               <div className="space-y-2">
-                <label className="text-[10px] font-black uppercase tracking-[0.2em] text-primary/60 ml-1">
+                <label className="text-xs font-semibold text-primary ml-1">
                   Password
                 </label>
                 <div className="relative group">
@@ -165,7 +143,7 @@ export const Auth: React.FC = () => {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="********"
-                    className="w-full bg-black/20 border border-white/5 rounded-2xl py-4 pl-12 pr-4 outline-none focus:border-primary/40 focus:bg-black/30 transition-all text-sm font-bold text-foreground"
+                    className="w-full bg-well border border-line rounded-2xl py-4 pl-12 pr-4 outline-none focus:border-primary/40 focus:bg-card transition-all text-sm font-bold text-foreground"
                   />
                 </div>
               </div>
@@ -176,7 +154,7 @@ export const Auth: React.FC = () => {
                     initial={{ opacity: 0, height: 0 }}
                     animate={{ opacity: 1, height: 'auto' }}
                     exit={{ opacity: 0, height: 0 }}
-                    className="flex items-center gap-3 p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs font-bold"
+                    className="flex items-center gap-3 p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-700 text-xs font-bold"
                   >
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     {error}
@@ -196,11 +174,11 @@ export const Auth: React.FC = () => {
                     {isLogin ? (
                       <div className="flex items-center gap-3">
                         <LogIn className="w-5 h-5 group-hover:scale-110 transition-transform" />
-                        <span>MASUK KE DASHBOARD</span>
+                        <span>Masuk ke dashboard</span>
                       </div>
                     ) : (
                       <>
-                        Initialize Account
+                        Buat akun
                         <Zap className="w-4 h-4 group-hover:scale-125 group-hover:rotate-12 transition-transform" />
                       </>
                     )}
@@ -212,12 +190,12 @@ export const Auth: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setIsLogin(!isLogin)}
-                  className="text-[10px] font-black text-muted hover:text-primary tracking-[0.2em] uppercase transition-colors"
+                  className="text-xs font-semibold text-muted hover:text-primary transition-colors"
                 >
                   {isLogin ? (
-                    <>Don't have an account? Register Now</>
+                    <>Belum punya akun? Daftar</>
                   ) : (
-                    <>Already have an account? Sign In</>
+                    <>Sudah punya akun? Masuk</>
                   )}
                 </button>
               </div>

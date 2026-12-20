@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Printer,
   DollarSign,
@@ -30,16 +30,25 @@ import { cn } from '../lib/utils';
 import { useAuth } from '../components/AuthProvider';
 import { toast } from 'sonner';
 import {
+  enrichDashboardWithLiveData,
   fetchDashboardData,
   DashboardData
 } from '../lib/dashboardService';
 import {
-  getDataSourceMode,
+  getOperationalDataSourceMode,
   setDataSourceMode,
   DataSourceMode
 } from '../lib/dataSourceConfig';
 
-const COLORS = ['#FFB800', '#FF6B00', '#F1F5F9', '#475569', '#3B82F6'];
+import { useSession } from '../SessionContext';
+import { useKiosks } from '../KioskContext';
+import { useTemplate } from '../TemplateContext';
+import { filterKiosksByRole } from '../lib/kioskService';
+import { isTemplateLiveMode } from '../lib/templates';
+import { LAYOUT_PRESETS } from '../lib/layoutPresets';
+import { CanvasPreview } from '../components/CanvasFrameEditor/CanvasPreview';
+
+const COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)'];
 
 interface DashboardProps {
   onNavigate?: (tab: string) => void;
@@ -48,11 +57,27 @@ interface DashboardProps {
 export const Dashboard: React.FC<DashboardProps> = () => {
   const { user, isSuperAdmin } = useAuth();
   const [range, setRange] = useState<'7' | '30' | '90'>('30');
-  const [dataSourceMode, setDataSourceModeState] = useState<DataSourceMode>(getDataSourceMode());
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [dataSourceMode, setDataSourceModeState] = useState<DataSourceMode>(getOperationalDataSourceMode());
+  const isLive = isTemplateLiveMode();
+  const { sessions, loading: sessionsLoading, error: sessionsError } = useSession();
+  const { kiosks, loading: kiosksLoading, error: kiosksError } = useKiosks();
+  const { templates } = useTemplate();
+  const [baseData, setData] = useState<DashboardData | null>(null);
+  const [baseLoading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  // Ringkasan backend hanya berisi angka total; sisanya dari sesi dan kiosk asli.
+  const data = useMemo(
+    () => (isLive && baseData
+      ? enrichDashboardWithLiveData(baseData, sessions, filterKiosksByRole(kiosks, user), range)
+      : baseData),
+    [isLive, baseData, sessions, kiosks, user, range]
+  );
+  const loading = baseLoading || (isLive && ((sessionsLoading && sessions.length === 0) || (kiosksLoading && kiosks.length === 0)));
+  const partialError = isLive ? sessionsError || kiosksError : null;
+  const topFrame = isLive && data?.topTemplate ? templates.find(t => t.name === data.topTemplate!.name) : undefined;
+  const topPreset = topFrame && (LAYOUT_PRESETS.find(p => p.id === topFrame.layoutId) ?? LAYOUT_PRESETS[0]);
 
   // Sync mode state jika ada event pergantian dari komponen/halaman lain
   useEffect(() => {
@@ -145,7 +170,7 @@ export const Dashboard: React.FC<DashboardProps> = () => {
       trend: data.stats?.totalSessions?.trend || 'neutral'
     },
     {
-      label: 'Photos Printed',
+      label: isLive ? 'Foto Tersimpan' : 'Photos Printed',
       value: (Number(data.stats?.photosPrinted?.value) || 0).toLocaleString(),
       icon: Printer,
       change: formatGrowth(data.stats?.photosPrinted?.growth),
@@ -171,39 +196,39 @@ export const Dashboard: React.FC<DashboardProps> = () => {
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
       {/* Header with Data Source Mode Selector */}
-      <header className="mb-8 border-b border-white/5 pb-6 flex flex-col md:flex-row md:items-end justify-between gap-4">
+      <header className="mb-8 border-b border-line pb-6 flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <h1 className="text-5xl font-black tracking-tighter uppercase leading-[0.8] mb-2 text-primary">Dashboard</h1>
-          <p className="text-muted text-[10px] font-black uppercase tracking-[0.3em] opacity-60">
-            Operations Intelligence — {user?.displayName || user?.full_name || 'Admin'} {user?.partner_name ? `(${user.partner_name})` : ''}
+          <h1 className="text-4xl leading-tight text-primary">Dashboard</h1>
+          <p className="text-muted text-xs font-semibold opacity-60">
+            Ringkasan operasional — {user?.displayName || user?.full_name || 'Admin'} {user?.partner_name ? `(${user.partner_name})` : ''}
           </p>
         </div>
 
         {/* Data Source Mode Switcher */}
-        <div className="flex items-center gap-3">
+        {!isLive && <div className="flex items-center gap-3">
           <div className={cn(
-            "flex items-center gap-2 px-3 py-1.5 rounded-xl border text-[10px] font-black uppercase tracking-wider transition-all",
+            "flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all",
             dataSourceMode === 'SAFE_SIMULATION'
-              ? "bg-amber-500/10 border-amber-500/30 text-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.2)]"
-              : "bg-emerald-500/10 border-emerald-500/30 text-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.2)]"
+              ? "bg-amber-500/10 border-amber-500/30 text-amber-800 "
+              : "bg-emerald-500/10 border-emerald-500/30 text-emerald-700 "
           )}>
             <span className={cn(
               "w-2 h-2 rounded-full animate-pulse",
-              dataSourceMode === 'SAFE_SIMULATION' ? "bg-amber-400" : "bg-emerald-400"
+              dataSourceMode === 'SAFE_SIMULATION' ? "bg-amber-500" : "bg-emerald-600"
             )} />
             <span>
               {dataSourceMode === 'SAFE_SIMULATION' ? '• SAFE SIMULATION' : '• AUTHORIZED READ-ONLY'}
             </span>
           </div>
 
-          <div className="flex bg-black/40 border border-white/10 rounded-xl p-1 gap-1">
+          <div className="flex bg-well border border-line rounded-xl p-1 gap-1">
             <button
               type="button"
               onClick={() => handleToggleMode('SAFE_SIMULATION')}
               className={cn(
-                "px-2.5 py-1 text-[9px] font-black uppercase tracking-widest rounded-lg transition-all",
+                "px-2.5 py-1 text-xs font-semibold rounded-lg transition-all",
                 dataSourceMode === 'SAFE_SIMULATION'
-                  ? "bg-amber-500/20 text-amber-300 font-bold"
+                  ? "bg-amber-500/20 text-amber-800 font-bold"
                   : "text-muted hover:text-foreground"
               )}
             >
@@ -213,52 +238,58 @@ export const Dashboard: React.FC<DashboardProps> = () => {
               type="button"
               onClick={() => handleToggleMode('AUTHORIZED_READ_ONLY')}
               className={cn(
-                "px-2.5 py-1 text-[9px] font-black uppercase tracking-widest rounded-lg transition-all",
+                "px-2.5 py-1 text-xs font-semibold rounded-lg transition-all",
                 dataSourceMode === 'AUTHORIZED_READ_ONLY'
-                  ? "bg-emerald-500/20 text-emerald-300 font-bold"
+                  ? "bg-emerald-500/20 text-emerald-700 font-bold"
                   : "text-muted hover:text-foreground"
               )}
             >
               Backend Live
             </button>
           </div>
-        </div>
+        </div>}
       </header>
+
+      {partialError && (
+        <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-700">
+          Sebagian data gagal diperbarui, angka di bawah bisa belum lengkap: {partialError}
+        </div>
+      )}
 
       {/* Fail-Closed Error State (HTTP 401/403 or Network Error) */}
       {errorMsg && (
         <div className="p-6 bg-red-500/10 border border-red-500/30 rounded-3xl space-y-4 animate-in fade-in duration-300">
           <div className="flex items-start gap-4">
-            <div className="p-3 bg-red-500/20 rounded-2xl text-red-400">
+            <div className="p-3 bg-red-500/20 rounded-2xl text-red-700">
               <ShieldAlert className="w-8 h-8" />
             </div>
             <div className="flex-1">
-              <h3 className="text-base font-black uppercase tracking-tight text-red-400">
+              <h3 className="text-base font-semibold tracking-tight text-red-700">
                 Akses Backend Gagal (Fail-Closed Enforcement)
               </h3>
-              <p className="text-xs text-red-200/80 mt-1 leading-relaxed">
+              <p className="text-xs text-red-700 mt-1 leading-relaxed">
                 {errorMsg}
               </p>
-              <p className="text-[10px] text-muted font-mono mt-2">
+              <p className="text-xs text-muted font-mono mt-2">
                 Sesuai kebijakan keamanan Modul 8B: Sistem menolak melakukan fallback diam-diam ke mock saat terjadi kegagalan autentikasi atau jaringan.
               </p>
             </div>
-            <button
+            {!isLive && <button
               onClick={() => handleToggleMode('SAFE_SIMULATION')}
-              className="px-4 py-2 bg-amber-500/20 border border-amber-500/40 text-amber-300 hover:bg-amber-500/30 font-bold text-xs rounded-xl uppercase tracking-wider transition-all"
+              className="px-4 py-2 bg-amber-500/20 border border-amber-500/40 text-amber-800 hover:bg-amber-500/30 font-bold text-xs rounded-xl transition-all"
             >
               Beralih ke Safe Simulation
-            </button>
+            </button>}
           </div>
         </div>
       )}
 
       {/* Loading Indicator */}
       {loading && (
-        <div className="h-[400px] flex items-center justify-center bg-[#020617] p-8 rounded-[3.5rem] border border-white/5">
+        <div className="h-[400px] flex items-center justify-center bg-well p-8 rounded-3xl border border-line">
           <div className="flex flex-col items-center gap-4">
-            <div className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin shadow-[0_0_15px_rgba(255,184,0,0.2)]" />
-            <p className="text-[10px] font-black text-primary uppercase tracking-[0.3em] animate-pulse">
+            <div className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin " />
+            <p className="text-xs font-semibold text-primary animate-pulse">
               Memuat Data Dashboard ({dataSourceMode === 'SAFE_SIMULATION' ? 'Simulasi' : 'GET /api/v1/admin/dashboard'})...
             </p>
           </div>
@@ -267,13 +298,13 @@ export const Dashboard: React.FC<DashboardProps> = () => {
 
       {/* Empty State */}
       {!loading && !errorMsg && (!data || !data.hasData) && (
-        <div className="h-[calc(100vh-16rem)] flex flex-col items-center justify-center text-center space-y-6 animate-in fade-in zoom-in duration-500 bg-[#020617] p-8 rounded-[3.5rem] border border-white/5">
-          <div className="w-24 h-24 bg-white/5 border border-white/10 rounded-3xl flex items-center justify-center rotate-12">
+        <div className="h-[calc(100vh-16rem)] flex flex-col items-center justify-center text-center space-y-6 animate-in fade-in zoom-in duration-500 bg-well p-8 rounded-3xl border border-line">
+          <div className="w-24 h-24 bg-well border border-line rounded-3xl flex items-center justify-center rotate-12">
             <Activity className="w-12 h-12 text-primary -rotate-12" />
           </div>
           <div className="max-w-md">
-            <h1 className="text-3xl font-black tracking-tighter uppercase leading-none text-foreground">No session data available yet</h1>
-            <p className="text-muted text-[10px] font-black uppercase tracking-widest mt-2">
+            <h1 className="text-4xl leading-tight text-primary">No session data available yet</h1>
+            <p className="text-muted text-xs font-semibold mt-2">
               Check back later once kiosks start capturing photo sessions.
             </p>
           </div>
@@ -291,27 +322,27 @@ export const Dashboard: React.FC<DashboardProps> = () => {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: i * 0.1 }}
                 key={stat.label}
-                className="bg-[#1E293B] border border-white/5 p-6 rounded-3xl group transition-all duration-500 hover:border-primary/30 shadow-xl"
+                className="bg-card border border-line p-6 rounded-3xl group transition-all duration-500 hover:border-primary/30 shadow-soft"
               >
                 <div className="flex justify-between items-start">
-                  <div className="p-3 bg-white/5 rounded-2xl group-hover:bg-primary/10 transition-colors">
+                  <div className="p-3 bg-well rounded-2xl group-hover:bg-sky/10 transition-colors">
                     <stat.icon className="w-6 h-6 text-primary" />
                   </div>
-                  <div className={cn(
-                    "flex items-center gap-1 text-[10px] font-black px-2.5 py-1 rounded-full tracking-widest uppercase",
-                    stat.trend === 'up' ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20" :
-                    stat.trend === 'down' ? "bg-red-500/10 text-red-400 border border-red-500/20" : "bg-white/5 text-muted border border-white/5"
+                  {!(isLive && stat.trend === 'neutral') && <div className={cn(
+                    "flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full",
+                    stat.trend === 'up' ? "bg-emerald-500/10 text-emerald-700 border border-emerald-500/20" :
+                    stat.trend === 'down' ? "bg-red-500/10 text-red-700 border border-red-500/20" : "bg-well text-muted border border-line"
                   )}>
                     {stat.trend === 'up' && <ArrowUpRight className="w-3 h-3" />}
                     {stat.trend === 'down' && <ArrowDownRight className="w-3 h-3" />}
                     {stat.change}
-                  </div>
+                  </div>}
                 </div>
                 <div className="mt-4">
-                  <h3 className="text-muted text-[10px] font-black uppercase tracking-[0.2em]">{stat.label}</h3>
-                  <p className="text-3xl font-black mt-1 tracking-tighter text-foreground">{stat.value}</p>
+                  <h3 className="text-muted text-xs font-semibold">{stat.label}</h3>
+                  <p className="text-3xl font-semibold mt-1 text-foreground">{stat.value}</p>
                   {(stat as any).sublabel && (
-                    <p className="text-[9px] text-muted/70 font-semibold mt-1 tracking-tight leading-snug">
+                    <p className="text-xs text-muted font-semibold mt-1 tracking-tight leading-snug">
                       {(stat as any).sublabel}
                     </p>
                   )}
@@ -322,16 +353,16 @@ export const Dashboard: React.FC<DashboardProps> = () => {
 
           {/* Charts Bento Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 bg-[#1E293B] border border-white/5 p-8 rounded-3xl shadow-xl">
+            <div className="lg:col-span-2 bg-card border border-line p-8 rounded-3xl shadow-soft">
               <div className="flex justify-between items-center mb-8">
                 <div>
-                  <h3 className="font-black text-xl tracking-tighter uppercase">Revenue Overview</h3>
+                  <h3 className="font-semibold text-xl">Revenue Overview</h3>
                   {dataSourceMode === 'AUTHORIZED_READ_ONLY' ? (
-                    <p className="text-[10px] font-bold text-muted uppercase tracking-wider mt-0.5">
-                      Endpoint Resmi GET /api/v1/admin/dashboard (Agregat Sesi Selesai)
+                    <p className="text-xs font-bold text-muted mt-0.5">
+                      {isLive ? 'Hanya pembayaran yang sudah terverifikasi' : 'Endpoint Resmi GET /api/v1/admin/dashboard (Agregat Sesi Selesai)'}
                     </p>
                   ) : (
-                    <p className="text-[10px] font-bold text-muted uppercase tracking-wider mt-0.5">
+                    <p className="text-xs font-bold text-muted mt-0.5">
                       Simulasi Pendapatan Terverifikasi (Sesi 8821 & 8824)
                     </p>
                   )}
@@ -339,11 +370,11 @@ export const Dashboard: React.FC<DashboardProps> = () => {
                 <select
                   value={range}
                   onChange={(e) => setRange(e.target.value as any)}
-                  className="bg-black/20 border border-white/10 rounded-xl px-4 py-2 text-[10px] font-black uppercase tracking-widest outline-none text-muted focus:border-primary/50 transition-all cursor-pointer"
+                  className="bg-well border border-line rounded-xl px-4 py-2 text-xs font-semibold outline-none text-muted focus:border-primary/50 transition-all cursor-pointer"
                 >
-                  <option value="7" className="bg-[#1E293B]">Last 7 Days</option>
-                  <option value="30" className="bg-[#1E293B]">Last 30 Days</option>
-                  <option value="90" className="bg-[#1E293B]">Last 90 Days</option>
+                  <option value="7" className="bg-card">Last 7 Days</option>
+                  <option value="30" className="bg-card">Last 30 Days</option>
+                  <option value="90" className="bg-card">Last 90 Days</option>
                 </select>
               </div>
               <div className="h-[300px] w-full">
@@ -351,16 +382,16 @@ export const Dashboard: React.FC<DashboardProps> = () => {
                   <AreaChart data={data.revenueChart}>
                     <defs>
                       <linearGradient id="colorValue" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#FFB800" stopOpacity={0.3}/>
-                        <stop offset="95%" stopColor="#FFB800" stopOpacity={0}/>
+                        <stop offset="5%" stopColor="var(--chart-1)" stopOpacity={0.3}/>
+                        <stop offset="95%" stopColor="var(--chart-1)" stopOpacity={0}/>
                       </linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255, 184, 0, 0.05)" vertical={false} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--color-line)" vertical={false} />
                     <XAxis
                       dataKey="name"
                       stroke="currentColor"
                       className="text-muted"
-                      fontSize={10}
+                      fontSize={12}
                       tickLine={false}
                       axisLine={false}
                       dy={10}
@@ -377,7 +408,7 @@ export const Dashboard: React.FC<DashboardProps> = () => {
                     <YAxis
                       stroke="currentColor"
                       className="text-muted"
-                      fontSize={10}
+                      fontSize={12}
                       tickLine={false}
                       axisLine={false}
                       tickFormatter={(value) => `Rp ${value >= 1000000 ? (value/1000000).toFixed(1) + 'jt' : (value/1000).toFixed(0) + 'rb'}`}
@@ -385,19 +416,19 @@ export const Dashboard: React.FC<DashboardProps> = () => {
                     <Tooltip
                       formatter={(value: any) => [`Rp ${Number(value).toLocaleString('id-ID')}`, 'Revenue']}
                       contentStyle={{
-                        backgroundColor: '#1E293B',
-                        border: '1px solid rgba(255, 184, 0, 0.2)',
+                        backgroundColor: 'var(--color-card)',
+                        border: '1px solid var(--color-line)',
                         borderRadius: '16px',
-                        boxShadow: '0 10px 30px rgba(0,0,0,0.5)',
-                        color: '#F1F5F9'
+                        boxShadow: '0 12px 32px -12px rgba(34,54,77,0.25)',
+                        color: 'var(--color-foreground)'
                       }}
-                      itemStyle={{ color: '#FFB800' }}
+                      itemStyle={{ color: 'var(--color-foreground)' }}
                     />
                     <Area
-                      type="monotone"
+                      type="linear"
                       dataKey="value"
-                      stroke="#FFB800"
-                      strokeWidth={4}
+                      stroke="var(--chart-1)"
+                      strokeWidth={2.5}
                       fillOpacity={1}
                       fill="url(#colorValue)"
                     />
@@ -406,8 +437,8 @@ export const Dashboard: React.FC<DashboardProps> = () => {
               </div>
             </div>
 
-            <div className="bg-[#1E293B] border border-white/5 p-8 rounded-3xl shadow-xl flex flex-col">
-              <h3 className="font-black text-xl tracking-tighter uppercase mb-8">Popularity</h3>
+            <div className="bg-card border border-line p-8 rounded-3xl shadow-soft flex flex-col">
+              <h3 className="font-semibold text-xl mb-8">Popularity</h3>
               <div className="flex-1 flex flex-col justify-center">
                 {data.popularityChart && data.popularityChart.length > 0 ? (
                   <>
@@ -430,10 +461,10 @@ export const Dashboard: React.FC<DashboardProps> = () => {
                           <Tooltip
                             formatter={(value: any) => [`${value}%`, 'Popularity']}
                             contentStyle={{
-                              backgroundColor: '#1E293B',
-                              border: '1px solid rgba(255, 184, 0, 0.2)',
+                              backgroundColor: 'var(--color-card)',
+                              border: '1px solid var(--color-line)',
                               borderRadius: '16px',
-                              color: '#F1F5F9'
+                              color: 'var(--color-foreground)'
                             }}
                           />
                         </PieChart>
@@ -441,9 +472,9 @@ export const Dashboard: React.FC<DashboardProps> = () => {
                     </div>
                     <div className="space-y-3 mt-8">
                       {data.popularityChart.map((item, i) => (
-                        <div key={item.name} className="flex items-center justify-between text-[10px] font-black uppercase tracking-widest">
+                        <div key={item.name} className="flex items-center justify-between text-xs font-semibold">
                           <div className="flex items-center gap-3">
-                            <div className="w-2 h-2 rounded-full shadow-[0_0_8px_currentColor]" style={{ backgroundColor: COLORS[i % COLORS.length], color: COLORS[i % COLORS.length] }} />
+                            <div className="w-2 h-2 rounded-full " style={{ backgroundColor: COLORS[i % COLORS.length], color: COLORS[i % COLORS.length] }} />
                             <span className="text-muted">{item.name}</span>
                           </div>
                           <span className="text-foreground">{item.value}%</span>
@@ -453,13 +484,13 @@ export const Dashboard: React.FC<DashboardProps> = () => {
                   </>
                 ) : (
                   <div className="text-center py-8 space-y-2">
-                    <p className="text-muted text-[10px] font-bold uppercase tracking-wider">
-                      {dataSourceMode === 'AUTHORIZED_READ_ONLY'
+                    <p className="text-muted text-xs font-bold">
+                      {isLive ? 'Belum ada sesi pada periode ini.' : dataSourceMode === 'AUTHORIZED_READ_ONLY'
                         ? 'Detail popularitas frame tidak disertakan pada kontrak GET /admin/dashboard.'
                         : 'No template data this period'}
                     </p>
-                    {dataSourceMode === 'AUTHORIZED_READ_ONLY' && (
-                      <p className="text-[9px] text-muted/60">
+                    {!isLive && dataSourceMode === 'AUTHORIZED_READ_ONLY' && (
+                      <p className="text-xs text-muted">
                         Gunakan tab Gallery Templates atau Analytics untuk data mendalam.
                       </p>
                     )}
@@ -471,33 +502,33 @@ export const Dashboard: React.FC<DashboardProps> = () => {
 
           {/* Bottom Row */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-[#1E293B] border border-white/5 p-8 rounded-3xl shadow-xl">
+            <div className="bg-card border border-line p-8 rounded-3xl shadow-soft">
               <div className="flex justify-between items-center mb-8">
                 <div>
-                  <h3 className="font-black text-xl tracking-tighter uppercase">Kiosk Status</h3>
-                  <p className="text-[10px] text-muted font-bold uppercase tracking-wider mt-0.5">
-                    {dataSourceMode === 'AUTHORIZED_READ_ONLY' ? 'Agregat Telemetri Kiosk Backend' : 'Daftar Kiosk Simulasi'}
+                  <h3 className="font-semibold text-xl">Kiosk Status</h3>
+                  <p className="text-xs text-muted font-bold mt-0.5">
+                    {isLive ? 'Diperbarui otomatis tiap 15 detik' : dataSourceMode === 'AUTHORIZED_READ_ONLY' ? 'Agregat Telemetri Kiosk Backend' : 'Daftar Kiosk Simulasi'}
                   </p>
                 </div>
               </div>
               <div className="space-y-4">
                 {data.kioskStatus.map((kiosk) => (
-                  <div key={kiosk.id} className="flex items-center justify-between p-5 bg-black/20 rounded-2xl border border-white/5 hover:border-primary/30 transition-all group">
+                  <div key={kiosk.id} className="flex items-center justify-between p-5 bg-well rounded-2xl border border-line hover:border-primary/30 transition-all group">
                     <div className="flex items-center gap-4">
                       <div className={cn(
-                        "w-3 h-3 rounded-full animate-pulse shadow-[0_0_8px_currentColor]",
-                        kiosk.status === 'online' ? "bg-emerald-400 text-emerald-400" :
-                        kiosk.status === 'idle' ? "bg-amber-400 text-amber-400" :
-                        kiosk.status === 'restarting' ? "bg-blue-400 text-blue-400" : "bg-red-400 text-red-400"
+                        "w-3 h-3 rounded-full animate-pulse ",
+                        kiosk.status === 'online' ? "bg-emerald-600 text-emerald-700" :
+                        kiosk.status === 'idle' ? "bg-amber-500 text-amber-800" :
+                        kiosk.status === 'restarting' ? "bg-blue-400 text-primary" : "bg-red-400 text-red-700"
                       )} />
                       <div>
-                        <h4 className="font-black text-sm tracking-tight uppercase text-foreground">{kiosk.name}</h4>
-                        <p className="text-[10px] text-muted font-black uppercase tracking-widest">{kiosk.location}</p>
+                        <h4 className="font-semibold text-sm tracking-tight text-foreground">{kiosk.name}</h4>
+                        <p className="text-xs text-muted font-semibold">{kiosk.location}</p>
                       </div>
                     </div>
                     <div className="text-right">
-                      <p className="text-[10px] font-black uppercase tracking-widest text-primary">{kiosk.status}</p>
-                      <p className="text-[10px] text-muted/60 font-bold uppercase mt-0.5">
+                      <p className="text-xs font-semibold text-primary">{kiosk.status}</p>
+                      <p className="text-xs text-muted font-bold mt-0.5">
                         {kiosk.lastSeen}
                       </p>
                     </div>
@@ -506,27 +537,47 @@ export const Dashboard: React.FC<DashboardProps> = () => {
               </div>
             </div>
 
-            <div className="bg-[#1E293B] border border-white/5 p-8 rounded-3xl shadow-xl flex flex-col justify-center items-center text-center space-y-6">
-              <div className="w-20 h-20 bg-primary/10 rounded-3xl flex items-center justify-center shadow-xl rotate-12">
+            <div className="bg-card border border-line p-8 rounded-3xl shadow-soft flex flex-col justify-center items-center text-center space-y-6">
+              <div className="w-20 h-20 bg-sky/10 rounded-3xl flex items-center justify-center shadow-soft rotate-12">
                 <Star className="w-10 h-10 text-primary -rotate-12" />
               </div>
               <div>
-                <h3 className="font-black text-2xl tracking-tighter uppercase">Top Template</h3>
+                <h3 className="font-semibold text-2xl">Top Template</h3>
                 {data.topTemplate ? (
                   <>
-                    <p className="text-xl font-black tracking-tight text-foreground uppercase mt-2">{data.topTemplate.name}</p>
+                    <p className="text-xl font-semibold tracking-tight text-foreground mt-2">{data.topTemplate.name}</p>
                     <p className="text-muted mt-1 font-bold">Used {data.topTemplate.usageCount} times {rangeLabel}!</p>
                   </>
                 ) : (
-                  <p className="text-muted mt-1 font-bold text-xs uppercase tracking-wider">
-                    {dataSourceMode === 'AUTHORIZED_READ_ONLY'
+                  <p className="text-muted mt-1 font-bold text-xs">
+                    {isLive ? 'Belum ada frame yang dipakai pada periode ini.' : dataSourceMode === 'AUTHORIZED_READ_ONLY'
                       ? 'Tersedia melalui analitik frame templates.'
                       : 'No template usage in this period.'}
                   </p>
                 )}
               </div>
-              {data.topTemplate && (
-                <div className="w-full max-w-[180px] aspect-[3/4] rounded-2xl overflow-hidden border-2 border-primary/20 shadow-2xl rotate-3 transition-transform hover:rotate-0 duration-500">
+              {topFrame && topPreset && (
+                <CanvasPreview
+                  preset={topPreset}
+                  bgColor={topFrame.bgColor}
+                  accentColor={topFrame.accentColor}
+                  frameType={topFrame.frameType || 'color'}
+                  gradientStops={topFrame.gradientStops || []}
+                  gradientAngle={topFrame.gradientAngle ?? 45}
+                  gradientStyle={topFrame.gradientStyle || 'linear'}
+                  textElements={topFrame.textElements || []}
+                  assetElements={topFrame.layoutConfig?.assetElements || []}
+                  slots={topFrame.layoutConfig?.slots}
+          frameOnTop={topFrame.layoutConfig?.frameOnTop}
+                  imageUrl={topFrame.imageUrl}
+                  displayWidth={190}
+                  maxHeight={240}
+                  samplePhotos
+                  className="rounded-md ring-1 ring-line shadow-soft"
+                />
+              )}
+              {!isLive && data.topTemplate && (
+                <div className="w-full max-w-[180px] aspect-[3/4] rounded-2xl overflow-hidden border-2 border-primary/20 shadow-soft rotate-3 transition-transform hover:rotate-0 duration-500">
                   <img
                     src={
                       data.topTemplate.name.includes("Graduation") ? "https://picsum.photos/seed/graduation/400/600" :

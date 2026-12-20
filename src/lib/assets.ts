@@ -1,7 +1,7 @@
 import { AxiosInstance } from 'axios';
 import api from './api';
 import { resolvePublicUrl, toStoredAssetPath } from './urls';
-import { ENABLE_BACKEND_MUTATIONS, isProductionApiUrl, assertMutationAllowed, type Template } from './templates';
+import { ENABLE_BACKEND_MUTATIONS, isProductionApiUrl, isTemplateLiveMode, assertTemplateMutationAllowed, type Template } from './templates';
 
 export const STICKERS_STORAGE_KEY = 'unismiles_sticker_assets';
 export const ALLOWED_ASSET_TYPES = ['overlay', 'logo', 'sticker'] as const;
@@ -243,7 +243,11 @@ export async function fetchCombinedAssets(
 
   // Sertakan aset stiker scrapbook bawaan jika diminta (misal di UI Gallery & Canvas Editor)
   if (options?.includeDefaults) {
-    const defaults = getDefaultScrapbookAssets().filter(a => !type || type === 'all' || a.type === type);
+    // Stiker bawaan yang sudah pernah diunggah tampil sekali saja (versi servernya)
+    const uploadedNames = new Set(backendAssets.map(a => a.name));
+    const defaults = getDefaultScrapbookAssets().filter(
+      a => (!type || type === 'all' || a.type === type) && !uploadedNames.has(a.name)
+    );
     for (const d of defaults) {
       const strId = String(d.id);
       if (!seenIds.has(strId)) {
@@ -254,6 +258,11 @@ export async function fetchCombinedAssets(
   }
 
   return merged;
+}
+
+export async function dataUrlToFile(dataUrl: string, filename: string): Promise<File> {
+  const blob = await (await fetch(dataUrl)).blob();
+  return new File([blob], filename, { type: blob.type || 'image/png' });
 }
 
 /**
@@ -271,7 +280,7 @@ export async function uploadReusableAsset(
     throw new Error(`Validasi berkas gagal: ${validation.errors.join('; ')}`);
   }
 
-  const shouldSimulate = options?.simulate ?? (!options?.customApi && !ENABLE_BACKEND_MUTATIONS);
+  const shouldSimulate = options?.simulate ?? (!options?.customApi && !ENABLE_BACKEND_MUTATIONS && !isTemplateLiveMode());
 
   if (shouldSimulate) {
     // Mode Simulasi: Menahan HTTP request mutasi ke produksi
@@ -315,7 +324,8 @@ export async function uploadReusableAsset(
   }
 
   const form = new FormData();
-  form.append('asset', file);
+  // Bila gambar sudah diproses (mis. latar dihapus), unggah hasilnya, bukan berkas aslinya
+  form.append('asset', options?.dataUrl ? await dataUrlToFile(options.dataUrl, file.name) : file);
   form.append('name', name.trim() || file.name.replace(/\.[^.]+$/, ''));
   form.append('type', type);
 
@@ -323,7 +333,7 @@ export async function uploadReusableAsset(
   const targetBaseUrl = client.defaults.baseURL || '';
 
   // Safeguard Fail-Closed & Blacklist Check
-  assertMutationAllowed(targetBaseUrl, Boolean(options?.customApi));
+  assertTemplateMutationAllowed(targetBaseUrl, Boolean(options?.customApi));
 
   const response = await client.post('/admin/assets', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
@@ -391,7 +401,7 @@ export async function deleteReusableAsset(
     return { success: true, message: 'Aset lokal/simulasi berhasil dihapus dari penyimpanan perangkat.', simulated: true };
   }
 
-  const shouldSimulate = options?.simulate ?? (!options?.customApi && !ENABLE_BACKEND_MUTATIONS);
+  const shouldSimulate = options?.simulate ?? (!options?.customApi && !ENABLE_BACKEND_MUTATIONS && !isTemplateLiveMode());
 
   if (shouldSimulate) {
     removeLocalAsset(id);
@@ -406,7 +416,7 @@ export async function deleteReusableAsset(
   const targetBaseUrl = client.defaults.baseURL || '';
 
   // Safeguard Fail-Closed & Blacklist Check
-  assertMutationAllowed(targetBaseUrl, Boolean(options?.customApi));
+  assertTemplateMutationAllowed(targetBaseUrl, Boolean(options?.customApi));
 
   const response = await client.delete(`/admin/assets/${id}`);
   const data = response.data || {};

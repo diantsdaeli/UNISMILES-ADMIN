@@ -160,9 +160,9 @@ async function runStage4PrinterUiTests() {
   // Polaroid SNS effective margin
   const snsEffective = effectiveMargin('nimbotpaper-polaroid', { topPx: 0, rightPx: 0, leftPx: 0, bottomPx: 0 });
   assert.strictEqual(snsEffective.source, 'measured', '3.5 Polaroid SNS uses "measured" frame margin source');
-  assert.strictEqual(snsEffective.margin.topPx, MEASURED_FRAME.topPx, '3.6 Polaroid SNS margin top is locked to measured 71 px');
+  assert.strictEqual(snsEffective.margin.topPx, MEASURED_FRAME.topPx, '3.6 Polaroid SNS margin top is locked to measured 70 px');
   assert.strictEqual(snsEffective.margin.rightPx, MEASURED_FRAME.rightPx, '3.7 Polaroid SNS margin right is locked to measured 83 px');
-  assert.strictEqual(snsEffective.margin.bottomPx, MEASURED_FRAME.bottomPx, '3.8 Polaroid SNS margin bottom is locked to measured 165 px');
+  assert.strictEqual(snsEffective.margin.bottomPx, MEASURED_FRAME.bottomPx, '3.8 Polaroid SNS margin bottom is locked to measured 148 px');
 
   // Framed paper with zero margin warning
   const framedZeroMargin = effectiveMargin(PAPER_CATALOG[1].value, { topPx: 0, rightPx: 0, leftPx: 0, bottomPx: 0 });

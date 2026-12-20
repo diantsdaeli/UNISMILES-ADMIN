@@ -1,5 +1,5 @@
 import api from './api';
-import { assertMutationAllowed, ENABLE_BACKEND_MUTATIONS, ServiceExecutionOptions } from './templates';
+import { assertTemplateMutationAllowed, ENABLE_BACKEND_MUTATIONS, isTemplateLiveMode, ServiceExecutionOptions } from './templates';
 import type {
   PrinterConfig,
   PrinterReportedState,
@@ -521,7 +521,7 @@ export async function getPrinterConfig(
   options?: ServiceExecutionOptions
 ): Promise<PrintingConfigResponse> {
   const strId = String(kioskId);
-  const shouldSimulate = options?.simulate ?? (!options?.customApi && !ENABLE_BACKEND_MUTATIONS);
+  const shouldSimulate = options?.simulate ?? (!options?.customApi && !ENABLE_BACKEND_MUTATIONS && !isTemplateLiveMode());
 
   if (shouldSimulate) {
     let savedConfig: PrinterConfig = { ...DEFAULT_PRINTER_CONFIG };
@@ -580,7 +580,7 @@ export async function updatePrinterConfig(
   // Validasi payload sebelum disimpan lokal atau dikirim ke backend
   validatePrintingConfigPayload(config);
 
-  const shouldSimulate = options?.simulate ?? (!options?.customApi && !ENABLE_BACKEND_MUTATIONS);
+  const shouldSimulate = options?.simulate ?? (!options?.customApi && !ENABLE_BACKEND_MUTATIONS && !isTemplateLiveMode());
 
   if (shouldSimulate) {
     const updated: PrinterConfig = serializePrinterConfig({
@@ -617,7 +617,7 @@ export async function updatePrinterConfig(
 
   const client = options?.customApi ?? api;
   const targetBaseUrl = client.defaults.baseURL || '';
-  assertMutationAllowed(targetBaseUrl, Boolean(options?.customApi));
+  assertTemplateMutationAllowed(targetBaseUrl, Boolean(options?.customApi));
 
   const payload = serializePrinterConfig(config);
   const res = await client.put(`/admin/kiosks/${encodeURIComponent(strId)}/printing-config`, payload);
@@ -642,7 +642,7 @@ export async function refreshPrinterStatus(
   options?: ServiceExecutionOptions
 ): Promise<{ success: boolean; message: string; simulated?: boolean }> {
   const strId = String(kioskId);
-  const shouldSimulate = options?.simulate ?? (!options?.customApi && !ENABLE_BACKEND_MUTATIONS);
+  const shouldSimulate = options?.simulate ?? (!options?.customApi && !ENABLE_BACKEND_MUTATIONS && !isTemplateLiveMode());
 
   if (shouldSimulate) {
     return {
@@ -654,7 +654,7 @@ export async function refreshPrinterStatus(
 
   const client = options?.customApi ?? api;
   const targetBaseUrl = client.defaults.baseURL || '';
-  assertMutationAllowed(targetBaseUrl, Boolean(options?.customApi));
+  assertTemplateMutationAllowed(targetBaseUrl, Boolean(options?.customApi));
 
   const res = await client.post(`/admin/kiosks/${encodeURIComponent(strId)}/printing-config/refresh`);
   return {
@@ -675,7 +675,7 @@ export async function testPrintSimulation(
   options?: ServiceExecutionOptions
 ): Promise<{ success: boolean; message: string; simulated: boolean; jobId?: string }> {
   const strId = String(kioskId);
-  const shouldSimulate = options?.simulate ?? (!options?.customApi && !ENABLE_BACKEND_MUTATIONS);
+  const shouldSimulate = options?.simulate ?? (!options?.customApi && !ENABLE_BACKEND_MUTATIONS && !isTemplateLiveMode());
 
   if (shouldSimulate) {
     if (!config.printing_enabled || config.adapter === 'disabled') {
@@ -692,7 +692,7 @@ export async function testPrintSimulation(
 
   const client = options?.customApi ?? api;
   const targetBaseUrl = client.defaults.baseURL || '';
-  assertMutationAllowed(targetBaseUrl, Boolean(options?.customApi));
+  assertTemplateMutationAllowed(targetBaseUrl, Boolean(options?.customApi));
 
   const res = await client.post(`/admin/kiosks/${encodeURIComponent(strId)}/printing-config/test`);
   return {

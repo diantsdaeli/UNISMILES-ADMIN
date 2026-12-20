@@ -1,462 +1,512 @@
+/**
+ * Stiker bawaan bergaya photobooth: Skena, Cute, dan Korea.
+ *
+ * Semua digambar sebagai SVG (tanpa font dan tanpa efek filter) supaya hasilnya sama
+ * di Chrome, Safari, dan saat diubah menjadi PNG untuk kiosk.
+ */
+export const STICKER_CATEGORIES = ['Skena', 'Cute', 'Korea'] as const;
+export type StickerCategory = (typeof STICKER_CATEGORIES)[number];
+
 export interface StickerDefinition {
   id: string;
   name: string;
-  category: 'Animals' | 'Ribbons' | 'Love & Flowers' | 'Fruits' | 'Birthday' | 'Stars & Magic' | 'Vintage & Deco';
+  category: StickerCategory;
   svg: string;
 }
 
+const INK = '#2B2233';
+const ACID = '#C8FF3E';
+
+// ─── Alat gambar ─────────────────────────────────────────────────────────────
+
+const shape = (d: string, fill: string, width = 2.2) =>
+  `<path d="${d}" fill="${fill}" stroke="${INK}" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="round"/>`;
+const flat = (d: string, fill: string, opacity = 1) =>
+  `<path d="${d}" fill="${fill}"${opacity < 1 ? ` opacity="${opacity}"` : ''}/>`;
+const line = (d: string, color = INK, width = 2.2) =>
+  `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linejoin="round" stroke-linecap="round"/>`;
+const oval = (cx: number, cy: number, rx: number, ry: number, fill: string, outlined = true) =>
+  `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="${fill}"${outlined ? ` stroke="${INK}" stroke-width="2.2"` : ''}/>`;
+const rotate = (angle: number, inner: string, cx = 50, cy = 50) =>
+  `<g transform="rotate(${angle} ${cx} ${cy})">${inner}</g>`;
+const gradient = (id: string, stops: Array<[number, string]>, vertical = true) =>
+  `<linearGradient id="${id}" x1="0" y1="0" x2="${vertical ? 0.25 : 1}" y2="${vertical ? 1 : 0}">${stops
+    .map(([offset, color]) => `<stop offset="${offset}%" stop-color="${color}"/>`)
+    .join('')}</linearGradient>`;
+
+const heartPath = (cx: number, cy: number, s: number) =>
+  `M${cx} ${cy + 0.85 * s}C${cx - 1.5 * s} ${cy - 0.1 * s} ${cx - 1.05 * s} ${cy - 1.05 * s} ${cx - 0.45 * s} ${cy - 0.9 * s}` +
+  `C${cx - 0.2 * s} ${cy - 0.85 * s} ${cx} ${cy - 0.6 * s} ${cx} ${cy - 0.4 * s}` +
+  `C${cx} ${cy - 0.6 * s} ${cx + 0.2 * s} ${cy - 0.85 * s} ${cx + 0.45 * s} ${cy - 0.9 * s}` +
+  `C${cx + 1.05 * s} ${cy - 1.05 * s} ${cx + 1.5 * s} ${cy - 0.1 * s} ${cx} ${cy + 0.85 * s}Z`;
+const sparklePath = (cx: number, cy: number, r: number) => {
+  const k = r * 0.12;
+  return `M${cx} ${cy - r}Q${cx + k} ${cy - k} ${cx + r} ${cy}Q${cx + k} ${cy + k} ${cx} ${cy + r}Q${cx - k} ${cy + k} ${cx - r} ${cy}Q${cx - k} ${cy - k} ${cx} ${cy - r}Z`;
+};
+const starPath = (cx: number, cy: number, outer: number, inner: number, points: number) =>
+  Array.from({ length: points * 2 }, (_, i) => {
+    const r = i % 2 ? inner : outer;
+    const a = (Math.PI * i) / points - Math.PI / 2;
+    return `${i ? 'L' : 'M'}${(cx + r * Math.cos(a)).toFixed(1)} ${(cy + r * Math.sin(a)).toFixed(1)}`;
+  }).join('') + 'Z';
+
+/** Wajah kawaii: mata berkilau, pipi merah, mulut kecil. */
+const face = (cx: number, cy: number, gap = 11, blush = '#FF9DB5') =>
+  oval(cx - gap, cy, 2.6, 3.2, INK, false) +
+  oval(cx + gap, cy, 2.6, 3.2, INK, false) +
+  oval(cx - gap + 0.9, cy - 1.2, 1, 1, '#FFFFFF', false) +
+  oval(cx + gap + 0.9, cy - 1.2, 1, 1, '#FFFFFF', false) +
+  oval(cx - gap - 5, cy + 5, 3.6, 2.2, blush, false) +
+  oval(cx + gap + 5, cy + 5, 3.6, 2.2, blush, false) +
+  line(`M${cx - 4} ${cy + 3}Q${cx - 2} ${cy + 6} ${cx} ${cy + 3}Q${cx + 2} ${cy + 6} ${cx + 4} ${cy + 3}`, INK, 1.8);
+
+// Huruf dari goresan garis, supaya tidak bergantung pada font di komputer
+const LATIN: Record<string, string> = {
+  A: 'M0 10L3 0L6 10M1.2 6.6H4.8',
+  D: 'M0 0V10H2.2Q6 10 6 5Q6 0 2.2 0Z',
+  E: 'M6 0H0V10H6M0 5H4.8',
+  K: 'M0 0V10M6 0L0 5.8M2 4L6 10',
+  N: 'M0 10V0L6 10V0',
+  O: 'M3 0Q0 0 0 5Q0 10 3 10Q6 10 6 5Q6 0 3 0Z',
+  S: 'M6 1.8Q5 0 3 0Q0 0 0 2.6Q0 4.6 3 5Q6 5.4 6 7.5Q6 10 3 10Q1 10 0 8.2',
+  T: 'M0 0H6M3 0V10',
+};
+const ring = (cx: number, cy: number, r: number) =>
+  `M${cx - r} ${cy}A${r} ${r} 0 1 0 ${cx + r} ${cy}A${r} ${r} 0 1 0 ${cx - r} ${cy}Z`;
+const HANGUL: Record<string, string> = {
+  사: 'M3 1Q3 5.5 .2 8.6M3 4Q4 7.2 6 8.6M8 0V10M8 4.8H10.2',
+  랑: `M.4 .4H5.4V2.6H.6V4.9H6M8 0V5.6M8 2.7H10.2${ring(5, 8.1, 1.9)}`,
+  해: `M1.6 .2H3.8M.2 2.3H5.2${ring(2.7, 6.3, 2.1)}M6.9 .6V9.6M9.8 0V10M6.9 4.8H9.8`,
+  안: `${ring(2.8, 2.8, 2.3)}M8 0V6.2M8 3H10.2M1.6 7V9.8H9.4`,
+  녕: `M.8 .4V4.8H5M8.8 0V5.8M5.8 1.4H8.8M5.8 3.6H8.8${ring(5.4, 8.1, 1.9)}`,
+  최: 'M2.2 .1H4.4M.6 2H6M3.3 2Q3.2 4.6 .5 6M3.3 3.2Q4.2 5.2 6.2 6M3.3 6.8V9M0 9.2H7M9.4 0V10',
+  고: 'M1.2 1H8.6Q8.6 3.8 7.8 5.6M4.8 4.8V8.8M0 9H10',
+};
+const lettering = (
+  text: string,
+  glyphs: Record<string, string>,
+  { cx, cy, size, advance, color, width }: { cx: number; cy: number; size: number; advance: number; color: string; width: number }
+) => {
+  const scale = size / 10;
+  const glyphWidth = glyphs === LATIN ? 6 : 10;
+  const total = (text.length - 1) * advance + glyphWidth;
+  return [...text]
+    .map((char, i) => {
+      const x = cx + (i * advance - total / 2) * scale;
+      return `<g transform="translate(${x.toFixed(2)} ${cy - size / 2}) scale(${scale})">${line(glyphs[char], color, width / scale)}</g>`;
+    })
+    .join('');
+};
+
+/**
+ * Efek stiker potong: salinan gambar berwarna putih dengan garis lebih tebal di
+ * belakang, ditambah bayangan tipis.
+ */
+const dieCut = (art: string, defs = '') => {
+  const silhouette = (color: string, grow: number) =>
+    `<g stroke="${color}" stroke-width="${grow}" stroke-linejoin="round" stroke-linecap="round">${art
+      .replace(/ opacity="[^"]*"/g, '')
+      .replace(/(fill|stroke)="(?!none)[^"]*"/g, `$1="${color}"`)
+      .replace(/stroke-width="([^"]*)"/g, (_, w) => `stroke-width="${Number(w) + grow}"`)}</g>`;
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${defs && `<defs>${defs}</defs>`}` +
+    `<g opacity="0.22" transform="translate(0 1.4)">${silhouette('#1A1020', 6.4)}</g>` +
+    `${silhouette('#FFFFFF', 6)}${art}</svg>`
+  );
+};
+
+const CHROME = gradient('chrome', [[0, '#FFFFFF'], [28, '#B9C2D6'], [46, '#F7F9FF'], [58, '#7D879F'], [74, '#DCE3F2'], [100, '#8E98B2']]);
+
+// ─── Skena ───────────────────────────────────────────────────────────────────
+
+const chromeStar =
+  shape(sparklePath(47, 53, 38), 'url(#chrome)') +
+  flat(sparklePath(47, 53, 15), '#FFFFFF', 0.75) +
+  shape(sparklePath(79, 21, 12), 'url(#chrome)', 1.8);
+
+const barb = (x: number, y: number) => line(`M${x - 3.5} ${y - 4.5}L${x + 3.5} ${y + 4.5}M${x + 3.5} ${y - 4.5}L${x - 3.5} ${y + 4.5}`, INK, 1.9);
+const barbedHeart =
+  shape(heartPath(50, 51, 36), 'url(#red)') +
+  flat('M24 34Q27 24 37 25Q31 30 28 40Q24 40 24 34Z', '#FFFFFF', 0.65) +
+  rotate(-14, line('M8 52Q22 46 36 52T64 52T92 52', INK, 3.6) + line('M8 52Q22 46 36 52T64 52T92 52', '#C9D1E3', 1.4) + barb(22, 49.5) + barb(50, 52) + barb(78, 49.5));
+
+const shades =
+  line('M14 42L8 36M86 42L92 36', INK, 4) +
+  line('M42 45Q50 39 58 45', INK, 4.2) +
+  shape('M11 42Q27 33 44 42Q47 60 30 64Q12 64 11 42Z', INK) +
+  shape('M89 42Q73 33 56 42Q53 60 70 64Q88 64 89 42Z', INK) +
+  flat('M17 45Q22 41 29 41L20 56Q16 51 17 45Z', '#8D7BFF', 0.9) +
+  flat('M62 45Q67 41 74 41L65 56Q61 51 62 45Z', '#8D7BFF', 0.9) +
+  flat('M32 41L37 42L27 60L23 59Z', '#FFFFFF', 0.55) +
+  flat('M77 41L82 42L72 60L68 59Z', '#FFFFFF', 0.55);
+
+const vinyl =
+  oval(50, 50, 40, 40, '#17131F') +
+  [33, 27, 21].map(r => `<circle cx="50" cy="50" r="${r}" fill="none" stroke="#4A4459" stroke-width="1"/>`).join('') +
+  flat('M50 50L22 25Q30 15 42 12Z', '#FFFFFF', 0.28) +
+  flat('M50 50L78 75Q70 85 58 88Z', '#FFFFFF', 0.28) +
+  oval(50, 50, 14.5, 14.5, ACID) +
+  flat(starPath(50, 50, 9.5, 4, 5), INK) +
+  oval(50, 50, 1.8, 1.8, '#FFFFFF', false);
+
+const cassette = rotate(
+  -8,
+  shape('M12 24H88Q92 24 92 28V72Q92 76 88 76H12Q8 76 8 72V28Q8 24 12 24Z', '#FF5A3C') +
+    shape('M16 31H84V60H16Z', '#FFF6E3', 1.8) +
+    flat('M16 38H84V42H16Z', INK) +
+    shape('M27 46H73Q77 46 77 51Q77 56 73 56H27Q23 56 23 51Q23 46 27 46Z', INK, 1) +
+    oval(32, 51, 4.2, 4.2, '#FFFFFF', false) +
+    oval(68, 51, 4.2, 4.2, '#FFFFFF', false) +
+    oval(32, 51, 1.6, 1.6, INK, false) +
+    oval(68, 51, 1.6, 1.6, INK, false) +
+    shape('M28 76L32 65H68L72 76Z', '#C73A22', 1.8) +
+    oval(41, 71, 1.5, 1.5, INK, false) +
+    oval(59, 71, 1.5, 1.5, INK, false)
+);
+
+const headphones =
+  line('M18 58Q14 14 50 14Q86 14 82 58', INK, 10) +
+  line('M18 58Q14 14 50 14Q86 14 82 58', 'url(#chrome)', 5.6) +
+  shape('M12 54Q12 48 18 48H26Q31 48 31 54V78Q31 84 26 84H18Q12 84 12 78Z', '#2A2536') +
+  shape('M88 54Q88 48 82 48H74Q69 48 69 54V78Q69 84 74 84H82Q88 84 88 78Z', '#2A2536') +
+  shape('M26 50Q36 50 36 58V74Q36 82 26 82Z', ACID, 1.8) +
+  shape('M74 50Q64 50 64 58V74Q64 82 74 82Z', ACID, 1.8) +
+  flat(starPath(19, 66, 5, 2.1, 5), '#FFFFFF') +
+  flat(starPath(81, 66, 5, 2.1, 5), '#FFFFFF');
+
+const acidSmiley =
+  shape(
+    'M50 10Q88 12 88 48V74Q88 80 83 80Q78 80 78 73Q77 69 74 72V84Q74 90 69 90Q64 90 64 84V79Q62 75 59 79V82Q59 86 55 86Q51 86 51 82Q44 84 36 82V78Q34 75 32 79V86Q31 90 27 88Q24 87 24 82V72Q12 64 12 47Q13 12 50 10Z',
+    ACID
+  ) +
+  flat('M22 38Q26 21 42 18Q30 26 27 41Q22 43 22 38Z', '#FFFFFF', 0.75) +
+  line('M30 34L41 46M41 34L30 46M59 34L70 46M70 34L59 46', INK, 4.4) +
+  line('M30 57Q35 63 40 58T50 58T60 58T70 57', INK, 3.6);
+
+const flame =
+  shape('M51 8Q56 24 69 34Q68 27 67 22Q88 40 86 62Q84 91 50 92Q16 91 14 62Q13 46 26 33Q27 42 32 46Q34 22 51 8Z', '#FF4B2B') +
+  flat('M50 34Q53 46 63 52Q74 59 72 70Q69 86 50 87Q30 86 28 70Q28 61 34 55Q37 61 41 61Q42 45 50 34Z', '#FFA51F') +
+  flat('M50 56Q53 64 59 68Q62 82 50 84Q38 82 41 70Q46 66 50 56Z', '#FFF07A') +
+  line('M39 68L43 70M61 68L57 70', INK, 2.4) +
+  line('M44 77Q50 81 56 77', INK, 2.2);
+
+const skenaLabel = rotate(
+  -7,
+  shape('M8 33L13 30L18 33L24 30L30 33L36 30L42 33L48 30L54 33L60 30L66 33L72 30L78 33L84 30L92 33V68L87 71L81 68L75 71L69 68L63 71L57 68L51 71L45 68L39 71L33 68L27 71L21 68L15 71L8 68Z', '#17131F') +
+    lettering('SKENA', LATIN, { cx: 50, cy: 49, size: 19, advance: 8.2, color: ACID, width: 3.8 }) +
+    line('M16 65H84', '#FFFFFF', 1.2)
+);
+
+const ootdBurst =
+  shape(starPath(50, 50, 43, 33, 14), '#FF3B6B') +
+  `<circle cx="50" cy="50" r="28.5" fill="none" stroke="#FFFFFF" stroke-width="1.4"/>` +
+  rotate(-10, lettering('OOTD', LATIN, { cx: 50, cy: 50, size: 17, advance: 8.1, color: '#FFFFFF', width: 4 })) +
+  flat(sparklePath(50, 30, 5), '#FFFFFF') +
+  flat(sparklePath(50, 70, 5), '#FFFFFF');
+
+const sneaker =
+  shape('M24 16H48L52 38Q58 52 78 56Q90 59 90 70V74H16V46Z', '#2A2536') +
+  shape('M72 55Q90 58 90 71H66Q65 60 72 55Z', '#FFFDF6', 1.8) +
+  shape('M14 71H91Q93 84 84 84H20Q13 84 14 71Z', '#FFFDF6') +
+  line('M15 77H91', '#FF3B6B', 2) +
+  line('M44 24L54 21M46 32L56 29M49 40L59 37M54 48L63 44', '#FFFFFF', 3) +
+  oval(30, 38, 8.4, 8.4, '#FFFDF6', false) +
+  flat(sparklePath(30, 38, 7), '#FF3B6B') +
+  line('M24 16L48 16', ACID, 3);
+
+const digicam = rotate(
+  6,
+  shape('M28 26L32 19H46L49 26Z', '#8E98B2') +
+    shape('M14 26H86Q92 26 92 32V72Q92 78 86 78H14Q8 78 8 72V32Q8 26 14 26Z', 'url(#chrome)') +
+    shape('M8 60H92V72Q92 78 86 78H14Q8 78 8 72Z', '#FF7BB0', 1.8) +
+    oval(54, 52, 19, 19, '#2A2536') +
+    oval(54, 52, 13, 13, '#4B3FA8') +
+    oval(54, 52, 6.5, 6.5, '#17131F', false) +
+    oval(48, 46, 3.6, 3.6, '#FFFFFF', false) +
+    shape('M15 33H29V42H15Z', '#FFF7C2', 1.8) +
+    oval(82, 35, 3, 3, '#FF3B3B', false)
+) + flat(sparklePath(22, 24, 13), '#FFF27A') + flat(sparklePath(22, 24, 6), '#FFFFFF');
+
+// ─── Cute ────────────────────────────────────────────────────────────────────
+
+const bow = (cx: number, cy: number, s: number, fill: string, dark: string) =>
+  `<g transform="translate(${cx} ${cy}) scale(${s})">` +
+  shape('M-3 4L-14 24L-7 22L-3 27L2 7Z', fill, 2.2 / s) +
+  shape('M3 4L14 24L7 22L3 27L-2 7Z', fill, 2.2 / s) +
+  shape('M-3 0Q-18 -17 -28 -11Q-33 0 -28 11Q-18 15 -3 2Z', fill, 2.2 / s) +
+  shape('M3 0Q18 -17 28 -11Q33 0 28 11Q18 15 3 2Z', fill, 2.2 / s) +
+  line('M-8 -1Q-16 -6 -22 -4M-8 3Q-15 5 -20 6M8 -1Q16 -6 22 -4M8 3Q15 5 20 6', dark, 1.6 / s) +
+  shape('M-5 -5Q0 -7 5 -5Q7 1 5 6Q0 8 -5 6Q-7 1 -5 -5Z', dark, 2.2 / s) +
+  '</g>';
+
+const cat =
+  shape('M17 46Q13 22 20 15Q30 17 37 28Q50 24 63 28Q70 17 80 15Q87 22 83 46Q92 84 50 86Q8 84 17 46Z', '#FFF4E6') +
+  flat('M22 33Q20 24 23 20Q29 23 32 29Z', '#FFB3C6') +
+  flat('M78 33Q80 24 77 20Q71 23 68 29Z', '#FFB3C6') +
+  flat('M41 27Q50 24 59 27Q58 39 50 41Q42 39 41 27Z', '#F6B26B') +
+  face(50, 57, 15) +
+  line('M10 56L20 58M10 65L20 64M90 56L80 58M90 65L80 64', INK, 1.6);
+
+const bunny =
+  shape('M32 44Q18 12 30 9Q42 9 44 38Z', '#FFFFFF') +
+  shape('M68 44Q82 12 70 9Q58 9 56 38Z', '#FFFFFF') +
+  flat('M34 37Q27 17 31 15Q37 17 39 36Z', '#FFB3C6') +
+  flat('M66 37Q73 17 69 15Q63 17 61 36Z', '#FFB3C6') +
+  shape('M50 35Q86 36 86 64Q84 89 50 89Q16 89 14 64Q14 36 50 35Z', '#FFFFFF') +
+  face(50, 63, 14) +
+  bow(72, 39, 0.5, '#FF8FB1', '#E85A88');
+
+const bear =
+  oval(24, 28, 13, 13, '#C98F5E') +
+  oval(76, 28, 13, 13, '#C98F5E') +
+  oval(24, 28, 6.5, 6.5, '#F5CFA6', false) +
+  oval(76, 28, 6.5, 6.5, '#F5CFA6', false) +
+  shape('M50 19Q88 21 87 55Q85 80 50 80Q15 80 13 55Q12 21 50 19Z', '#D9A06C') +
+  oval(50, 58, 14, 11, '#FBE3C6', false) +
+  oval(50, 53, 4, 2.9, INK, false) +
+  line('M50 55V59M45 61Q48 64 50 60Q52 64 55 61', INK, 1.8) +
+  oval(33, 48, 2.8, 3.4, INK, false) +
+  oval(67, 48, 2.8, 3.4, INK, false) +
+  oval(26, 57, 4.2, 2.6, '#FF9D8A', false) +
+  oval(74, 57, 4.2, 2.6, '#FF9D8A', false) +
+  shape(heartPath(50, 83, 11), '#FF5C8A', 2) +
+  shape('M30 76Q38 73 41 80Q40 86 32 85Z', '#D9A06C', 2) +
+  shape('M70 76Q62 73 59 80Q60 86 68 85Z', '#D9A06C', 2);
+
+const cloud =
+  shape('M26 74Q9 73 9 58Q10 45 23 44Q25 25 44 25Q57 25 62 36Q79 32 83 47Q93 51 91 62Q89 74 75 74Z', 'url(#cloud)') +
+  face(50, 55, 12) +
+  shape(starPath(74, 24, 10, 4.8, 5), '#FFE066', 1.8) +
+  flat('M22 83Q27 77 27 83Q27 88 24.500 88Q22 88 22 83Z', '#8FD3FF') +
+  flat('M48 85Q53 79 53 85Q53 90 50.500 90Q48 90 48 85Z', '#8FD3FF') +
+  flat('M73 83Q78 77 78 83Q78 88 75.500 88Q73 88 73 83Z', '#8FD3FF');
+
+const glossyHeart =
+  shape(heartPath(50, 53, 39), 'url(#pink)') +
+  flat('M20 40Q20 24 35 23Q42 24 39 28Q29 30 27 43Q22 48 20 40Z', '#FFFFFF', 0.85) +
+  oval(27, 52, 2.8, 2.8, '#FFFFFF', false) +
+  flat(sparklePath(73, 36, 9), '#FFFFFF');
+
+const strawberry =
+  shape('M50 92Q18 74 15 46Q15 29 32 29Q43 29 50 34Q57 29 68 29Q85 29 85 46Q82 74 50 92Z', '#FF4D6D') +
+  flat('M23 43Q24 35 31 35Q27 41 27 49Q23 50 23 43Z', '#FFFFFF', 0.6) +
+  [[35, 48], [50, 45], [66, 48], [40, 77], [60, 77], [50, 84]].map(([x, y]) => oval(x, y, 1.4, 2.2, '#FFE28A', false)).join('') +
+  face(50, 61, 12, '#FF9DB5') +
+  shape('M50 34Q40 41 28 36Q32 28 41 27Q36 20 39 15Q47 18 49 25Q52 12 60 10Q62 18 57 26Q68 24 73 34Q60 41 50 34Z', '#5DBB63');
+
+const cherries =
+  line('M31 60Q36 34 62 15M69 64Q70 38 62 15', INK, 5.2) +
+  line('M31 60Q36 34 62 15M69 64Q70 38 62 15', '#5DBB63', 2.4) +
+  shape('M62 15Q76 6 90 15Q82 30 62 15Z', '#7BD17F') +
+  oval(30, 68, 19, 19, '#FF3F62') +
+  oval(70, 72, 18, 18, '#FF3F62') +
+  oval(23, 59, 4, 5, '#FFFFFF', false) +
+  oval(63, 63, 4, 5, '#FFFFFF', false) +
+  face(31, 69, 6.5, '#FF9DB5') +
+  face(71, 73, 6.5, '#FF9DB5');
+
+const daisy =
+  Array.from({ length: 10 }, (_, i) => rotate(i * 36, oval(50, 23, 9.5, 16, i % 2 ? '#FFFFFF' : '#FFE3EE'))).join('') +
+  oval(50, 50, 19, 19, '#FFD23F') +
+  face(50, 49, 8, '#FF9D5C');
+
+const cupcake =
+  shape('M23 55H77L70 88Q69 91 66 91H34Q31 91 30 88Z', '#FFB3C6') +
+  line('M36 57L39 89M50 57V89M64 57L61 89', '#E87A9B', 2) +
+  shape('M20 56Q12 44 25 40Q24 27 38 28Q42 15 52 16Q64 17 64 28Q78 28 76 40Q88 45 80 56Q50 63 20 56Z', '#FFF6E9') +
+  line('M27 43Q44 49 72 41M38 31Q50 36 62 30', '#F3D3BF', 2) +
+  oval(50, 13, 6.5, 6.5, '#FF3F62') +
+  [[33, 37, '#FF8FB1'], [57, 41, '#8FD3FF'], [68, 48, '#FFD23F'], [42, 51, '#8EDB9A'], [48, 25, '#FFD23F']]
+    .map(([x, y, c]) => rotate(35, oval(x as number, y as number, 2.8, 1.3, c as string, false), x as number, y as number))
+    .join('');
+
+const smilingStar =
+  shape('M50 10Q55 10 59 21Q62 31 66 33Q71 35 81 35Q93 37 89 44Q86 50 78 56Q73 60 75 66Q78 75 78 82Q77 91 68 87Q60 83 54 79Q50 77 46 79Q40 83 32 87Q23 91 22 82Q22 75 25 66Q27 60 22 56Q14 50 11 44Q7 37 19 35Q29 35 34 33Q38 31 41 21Q45 10 50 10Z', 'url(#gold)') +
+  flat('M41 31Q44 20 48 18Q49 27 45 34Z', '#FFFFFF', 0.7) +
+  face(50, 52, 12);
+
+const iceCream =
+  shape('M30 54H70L51 92Q50 94 49 92Z', '#F2B56B') +
+  line('M37 56L55 82M48 56L60 73M63 56L45 82M52 56L40 73', '#C98239', 1.6) +
+  shape('M22 50Q18 20 50 18Q82 20 78 50Q80 60 72 58Q68 66 62 59Q56 68 50 59Q44 68 38 59Q32 66 28 58Q20 60 22 50Z', '#FFB3D1') +
+  face(50, 42, 11, '#FF7FA6') +
+  shape('M30 27Q36 11 52 12Q68 12 71 28Q64 33 60 27Q55 35 49 28Q43 35 39 28Q34 33 30 27Z', '#7A4A35', 2) +
+  shape('M61 15L72 3L76 6L67 19Z', '#F2B56B', 1.8);
+
+// ─── Korea ───────────────────────────────────────────────────────────────────
+
+const fingerHeart =
+  shape('M30 94V72Q18 62 20 49Q22 43 29 45L33 47Q33 38 40 38Q45 38 46 43L60 25Q65 20 70 25Q73 29 69 34L59 48Q73 48 74 58Q75 70 66 76V94Z', '#FFD9BF') +
+  shape('M31 47L47 60Q52 64 56 60Q59 56 55 52L43 33Q39 27 34 30Q29 34 33 40L39 52', '#FFD9BF') +
+  line('M59 48L52 56M74 59Q66 59 60 63M72 67Q65 66 60 69', INK, 2) +
+  flat('M65 25Q69 25 69 29L66 33Q62 31 65 25Z', '#FF9DB5') +
+  flat('M35 33Q39 30 41 35L42 38Q37 39 35 33Z', '#FF9DB5') +
+  shape('M28 84H68V95H28Z', '#FF8FB1') +
+  shape(heartPath(52, 15, 10), '#FF3F62', 2) +
+  line('M27 18L22 13M77 14L83 10M24 27H17', '#FF3F62', 2.6);
+
+const bubble = (fill: string) =>
+  shape('M18 18H82Q93 18 93 29V61Q93 72 82 72H45L31 88L32 72H18Q7 72 7 61V29Q7 18 18 18Z', fill);
+const saranghae =
+  bubble('#FF8FB1') +
+  lettering('사랑해', HANGUL, { cx: 50, cy: 44, size: 21, advance: 12.2, color: '#FFFFFF', width: 4 }) +
+  shape(heartPath(86, 18, 8.5), '#FF3F62', 2);
+const annyeong =
+  bubble('#FFE37A') +
+  lettering('안녕', HANGUL, { cx: 50, cy: 45, size: 27, advance: 13, color: INK, width: 4.4 }) +
+  line('M84 81Q90 80 92 74M78 88Q90 88 95 80', INK, 2.4);
+const choego =
+  shape(starPath(50, 50, 44, 35, 18), '#4D7CFF') +
+  `<circle cx="50" cy="50" r="30.5" fill="none" stroke="#FFE37A" stroke-width="1.8"/>` +
+  rotate(-8, lettering('최고', HANGUL, { cx: 50, cy: 50, size: 25, advance: 12.8, color: '#FFFFFF', width: 4.4 })) +
+  shape(starPath(81, 18, 10, 4.8, 5), '#FFE066', 1.8);
+
+const lightstick = rotate(
+  14,
+  shape('M43 55H57L55 91Q55 94 50 94Q45 94 45 91Z', '#FFFFFF') +
+    line('M46 68H54M46 74H54', '#B79CFF', 2.4) +
+    shape('M38 52H62V59Q50 64 38 59Z', '#B79CFF') +
+    oval(50, 31, 24, 24, 'url(#glow)') +
+    shape(heartPath(50, 32, 12), '#FF5C8A', 1.8) +
+    flat('M32 28Q34 16 45 13Q37 20 37 31Q33 33 32 28Z', '#FFFFFF', 0.9)
+) + flat(sparklePath(20, 19, 8), '#FFE066') + flat(sparklePath(89, 58, 7), '#FFE066') + flat(sparklePath(22, 52, 5), '#FF9DC4');
+
+const person = (x: number, y: number, hair: string, shirt: string, extra = '') =>
+  flat(`M${x - 9} ${y + 15}Q${x - 8} ${y + 7} ${x} ${y + 7}Q${x + 8} ${y + 7} ${x + 9} ${y + 15}Z`, shirt) +
+  oval(x, y, 7, 7.4, '#FFD9BF', false) +
+  flat(`M${x - 8} ${y + 2}Q${x - 9} ${y - 9} ${x} ${y - 9}Q${x + 9} ${y - 9} ${x + 8} ${y + 2}Q${x + 5} ${y - 4} ${x - 1} ${y - 4}Q${x - 6} ${y - 4} ${x - 8} ${y + 2}Z`, hair) +
+  oval(x - 2.700, y + 1, 0.9, 1.1, INK, false) +
+  oval(x + 2.700, y + 1, 0.9, 1.1, INK, false) +
+  line(`M${x - 1.6} ${y + 3.6}Q${x} ${y + 5} ${x + 1.6} ${y + 3.6}`, INK, 1) +
+  extra;
+const photoStrip = rotate(
+  9,
+  shape('M29 6H71V94H29Z', '#17131F') +
+    flat('M33 10H67V34H33Z', '#FFC2D6') +
+    flat('M33 37H67V61H33Z', '#BFE3FF') +
+    flat('M33 64H67V85H33Z', '#FFF0A8') +
+    person(50, 19, '#3A2A2A', '#FFFFFF', flat(heartPath(62, 15, 3), '#FF3F62')) +
+    person(42, 46, '#3A2A2A', '#FF8FB1') +
+    person(58, 46, '#7A4A35', '#FFFFFF') +
+    person(50, 70, '#3A2A2A', '#8D7BFF', flat(sparklePath(62, 70, 3.4), '#FF8FB1') + flat(sparklePath(38, 70, 3.4), '#FF8FB1')) +
+    flat(heartPath(50, 89.500, 2.4), '#FFFFFF')
+);
+
+const bananaMilk =
+  line('M56 20L62 4L72 4', INK, 5.4) +
+  line('M56 20L62 4L72 4', '#FF8FB1', 2.6) +
+  shape('M33 20H67V29H33Z', '#5DBB63') +
+  shape('M35 29H65Q80 37 78 53Q72 57 78 61Q80 88 68 92H32Q20 88 22 61Q28 57 22 53Q20 37 35 29Z', '#FFF0A0') +
+  flat('M29 44Q30 37 37 35Q33 42 33 51Q29 52 29 44Z', '#FFFFFF', 0.9) +
+  shape('M24 60Q50 66 76 60Q78 74 74 82Q50 88 26 82Q22 74 24 60Z', '#FFD23F', 1.8) +
+  face(50, 47, 11, '#FFB070') +
+  shape('M39 68Q46 80 62 73Q65 70 61 68Q50 73 43 66Z', '#FFF6C9', 1.6);
+
+const fishBread =
+  shape('M66 50Q76 34 92 29Q88 40 89 50Q88 60 92 71Q76 66 66 50Z', '#E9A24C') +
+  shape('M8 52Q16 25 43 25Q66 27 74 50Q66 75 43 77Q16 76 8 52Z', '#F4B860') +
+  line('M81 40L75 46M83 50H75M81 61L75 55', '#B86F22', 2) +
+  line('M39 32Q47 51 39 70', '#B86F22', 2.4) +
+  line('M47 39Q53 43 47 47M47 52Q53 56 47 60M57 39Q63 43 57 47M57 52Q63 56 57 60', '#B86F22', 2.2) +
+  oval(25, 45, 3.4, 4, INK, false) +
+  oval(26, 43.500, 1.3, 1.3, '#FFFFFF', false) +
+  oval(26, 55, 4, 2.4, '#FF9D8A', false) +
+  line('M11 54Q15 59 19 55', INK, 2) +
+  line('M40 17Q36 13 40 9M50 17Q46 13 50 9', '#FFFFFF', 2.6);
+
+const gimbap =
+  oval(50, 52, 40, 37, '#23402F') +
+  oval(50, 52, 33.500, 30.500, '#FFFDF6') +
+  shape('M30 37H42V48H30Z', '#FFD23F', 1.8) +
+  shape('M44 32H56V45H44Z', '#FF8A3D', 1.8) +
+  shape('M58 37H70V48H58Z', '#5DBB63', 1.8) +
+  face(50, 60, 13) +
+  oval(40, 25.500, 1, 1.8, '#E8D9B5', false) +
+  oval(62, 26.500, 1, 1.8, '#E8D9B5', false);
+
+const blossom = (cx: number, cy: number, r: number) =>
+  Array.from({ length: 5 }, (_, i) =>
+    rotate(i * 72, shape(`M${cx} ${cy}Q${cx - r * 0.85} ${cy - r * 0.55} ${cx - r * 0.32} ${cy - r}L${cx} ${cy - r * 0.8}L${cx + r * 0.32} ${cy - r}Q${cx + r * 0.85} ${cy - r * 0.55} ${cx} ${cy}Z`, '#FFC7DA', 1.6), cx, cy)
+  ).join('') +
+  oval(cx, cy, r * 0.2, r * 0.2, '#FF6F9C', false) +
+  Array.from({ length: 5 }, (_, i) => rotate(i * 72 + 36, line(`M${cx} ${cy}V${cy - r * 0.42}`, '#FF6F9C', 1.2), cx, cy)).join('');
+const sakura =
+  line('M10 88Q36 74 50 54Q62 34 90 24M50 54Q42 42 26 38', INK, 6.4) +
+  line('M10 88Q36 74 50 54Q62 34 90 24M50 54Q42 42 26 38', '#8A5A44', 3.6) +
+  blossom(30, 35, 20) +
+  blossom(62, 58, 23) +
+  blossom(76, 25, 16) +
+  oval(26, 76, 4, 5, '#FF8FB1') +
+  flat('M82 80Q90 74 92 82Q88 88 82 80Z', '#FFC7DA');
+
+const tulip = (x: number, y: number, fill: string) =>
+  line(`M${x} ${y + 10}L50 78`, INK, 5) +
+  line(`M${x} ${y + 10}L50 78`, '#5DBB63', 2.6) +
+  shape(`M${x - 11} ${y - 8}Q${x - 5} ${y - 7} ${x - 4} ${y - 2}Q${x} ${y - 13} ${x + 4} ${y - 2}Q${x + 5} ${y - 7} ${x + 11} ${y - 8}Q${x + 13} ${y + 13} ${x} ${y + 13}Q${x - 13} ${y + 13} ${x - 11} ${y - 8}Z`, fill);
+const bouquet =
+  tulip(23, 33, '#FFD23F') +
+  tulip(77, 33, '#B79CFF') +
+  tulip(50, 22, '#FF8FB1') +
+  tulip(37, 39, '#FFFFFF') +
+  tulip(63, 39, '#FF5C6F') +
+  shape('M20 49L50 60L80 49L61 93H39Z', '#FFE3EE') +
+  line('M33 56L45 91M67 56L55 91', '#F2A9C2', 1.8) +
+  bow(50, 75, 0.55, '#FF5C8A', '#D93A6C');
+
+const doodleHearts =
+  line(heartPath(42, 54, 31), '#FF3F62', 6) +
+  line('M24 38Q27 31 34 31', '#FF9DB5', 4) +
+  line(heartPath(79, 25, 12), '#FF8FB1', 4.6) +
+  line(heartPath(82, 72, 9), '#FF3F62', 4) +
+  line('M54 12L57 20M67 9L65 13', '#FF8FB1', 3.6);
+
+// ─── Daftar stiker ───────────────────────────────────────────────────────────
+
 export const STICKER_DEFINITIONS: StickerDefinition[] = [
-  // 1. Animals
-  {
-    id: 'sticker-cat-white',
-    name: 'Cute White Cat',
-    category: 'Animals',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <path d="M22 42 L18 18 L42 28 Z" fill="#FCE4EC" stroke="#4A3E3D" stroke-width="2.5" stroke-linejoin="round"/>
-  <path d="M78 42 L82 18 L58 28 Z" fill="#FCE4EC" stroke="#4A3E3D" stroke-width="2.5" stroke-linejoin="round"/>
-  <path d="M26 36 L24 24 L36 30 Z" fill="#F48FB1"/>
-  <path d="M74 36 L76 24 L64 30 Z" fill="#F48FB1"/>
-  <ellipse cx="50" cy="54" rx="38" ry="32" fill="#FFFFFF" stroke="#4A3E3D" stroke-width="2.5"/>
-  <circle cx="36" cy="50" r="3.5" fill="#4A3E3D"/>
-  <circle cx="64" cy="50" r="3.5" fill="#4A3E3D"/>
-  <circle cx="37.5" cy="48.5" r="1.2" fill="#FFFFFF"/>
-  <circle cx="65.5" cy="48.5" r="1.2" fill="#FFFFFF"/>
-  <ellipse cx="28" cy="58" rx="5" ry="3" fill="#FF80AB" opacity="0.6"/>
-  <ellipse cx="72" cy="58" rx="5" ry="3" fill="#FF80AB" opacity="0.6"/>
-  <path d="M50 55 L47 52 L53 52 Z" fill="#FF4081"/>
-  <path d="M50 55 Q45 61 42 59 M50 55 Q55 61 58 59" stroke="#4A3E3D" stroke-width="2" stroke-linecap="round" fill="none"/>
-  <line x1="20" y1="52" x2="10" y2="50" stroke="#4A3E3D" stroke-width="1.8" stroke-linecap="round"/>
-  <line x1="20" y1="56" x2="11" y2="58" stroke="#4A3E3D" stroke-width="1.8" stroke-linecap="round"/>
-  <line x1="80" y1="52" x2="90" y2="50" stroke="#4A3E3D" stroke-width="1.8" stroke-linecap="round"/>
-  <line x1="80" y1="56" x2="89" y2="58" stroke="#4A3E3D" stroke-width="1.8" stroke-linecap="round"/>
-</svg>`
-  },
-  {
-    id: 'sticker-bear-brown',
-    name: 'Brown Bear Hug',
-    category: 'Animals',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <circle cx="26" cy="28" r="14" fill="#B08968" stroke="#4A3E3D" stroke-width="2.5"/>
-  <circle cx="74" cy="28" r="14" fill="#B08968" stroke="#4A3E3D" stroke-width="2.5"/>
-  <circle cx="26" cy="28" r="7" fill="#E6CCB2"/>
-  <circle cx="74" cy="28" r="7" fill="#E6CCB2"/>
-  <ellipse cx="50" cy="54" rx="36" ry="30" fill="#B08968" stroke="#4A3E3D" stroke-width="2.5"/>
-  <ellipse cx="50" cy="58" rx="16" ry="12" fill="#EDE0D4" stroke="#4A3E3D" stroke-width="2"/>
-  <ellipse cx="50" cy="53" rx="5" ry="3.5" fill="#4A3E3D"/>
-  <path d="M50 56.5 L50 62 M46 60 Q50 65 54 60" stroke="#4A3E3D" stroke-width="2" stroke-linecap="round" fill="none"/>
-  <circle cx="34" cy="46" r="3.5" fill="#4A3E3D"/>
-  <circle cx="66" cy="46" r="3.5" fill="#4A3E3D"/>
-  <circle cx="35" cy="45" r="1.2" fill="#FFFFFF"/>
-  <circle cx="67" cy="45" r="1.2" fill="#FFFFFF"/>
-  <ellipse cx="26" cy="54" rx="4.5" ry="3" fill="#FF80AB" opacity="0.6"/>
-  <ellipse cx="74" cy="54" rx="4.5" ry="3" fill="#FF80AB" opacity="0.6"/>
-  <path d="M50 72 C42 62, 30 72, 50 88 C70 72, 58 62, 50 72 Z" fill="#FF5252" stroke="#4A3E3D" stroke-width="1.8"/>
-</svg>`
-  },
-  {
-    id: 'sticker-bunny-rabbit',
-    name: 'Sweet Bunny',
-    category: 'Animals',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <ellipse cx="36" cy="25" rx="8" ry="20" transform="rotate(-10 36 25)" fill="#FFFFFF" stroke="#4A3E3D" stroke-width="2.5"/>
-  <ellipse cx="64" cy="25" rx="8" ry="20" transform="rotate(10 64 25)" fill="#FFFFFF" stroke="#4A3E3D" stroke-width="2.5"/>
-  <ellipse cx="36" cy="25" rx="4" ry="14" transform="rotate(-10 36 25)" fill="#FF80AB"/>
-  <ellipse cx="64" cy="25" rx="4" ry="14" transform="rotate(10 64 25)" fill="#FF80AB"/>
-  <ellipse cx="50" cy="58" rx="34" ry="28" fill="#FFFFFF" stroke="#4A3E3D" stroke-width="2.5"/>
-  <circle cx="37" cy="54" r="3.5" fill="#4A3E3D"/>
-  <circle cx="63" cy="54" r="3.5" fill="#4A3E3D"/>
-  <circle cx="38" cy="53" r="1.2" fill="#FFFFFF"/>
-  <circle cx="64" cy="53" r="1.2" fill="#FFFFFF"/>
-  <ellipse cx="28" cy="62" rx="4.5" ry="2.5" fill="#FF80AB" opacity="0.7"/>
-  <ellipse cx="72" cy="62" rx="4.5" ry="2.5" fill="#FF80AB" opacity="0.7"/>
-  <polygon points="50,60 47,57 53,57" fill="#FF4081"/>
-  <path d="M50 60 Q46 64 43 62 M50 60 Q54 64 57 62" stroke="#4A3E3D" stroke-width="1.8" stroke-linecap="round" fill="none"/>
-  <circle cx="68" cy="38" r="4.5" fill="#FFF59D" stroke="#4A3E3D" stroke-width="1.5"/>
-  <circle cx="68" cy="38" r="2" fill="#FF8A80"/>
-</svg>`
-  },
-  {
-    id: 'sticker-shiba-dog',
-    name: 'Shiba Inu Puppy',
-    category: 'Animals',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <polygon points="20,44 14,20 38,30" fill="#E0A96D" stroke="#4A3E3D" stroke-width="2.5" stroke-linejoin="round"/>
-  <polygon points="80,44 86,20 62,30" fill="#E0A96D" stroke="#4A3E3D" stroke-width="2.5" stroke-linejoin="round"/>
-  <polygon points="22,40 18,25 34,32" fill="#FFF275"/>
-  <polygon points="78,40 82,25 66,32" fill="#FFF275"/>
-  <ellipse cx="50" cy="56" rx="36" ry="30" fill="#E0A96D" stroke="#4A3E3D" stroke-width="2.5"/>
-  <path d="M22 62 Q36 46 50 56 Q64 46 78 62 Q70 86 50 86 Q30 86 22 62 Z" fill="#FFF8EE"/>
-  <circle cx="36" cy="48" r="3.5" fill="#4A3E3D"/>
-  <circle cx="64" cy="48" r="3.5" fill="#4A3E3D"/>
-  <ellipse cx="36" cy="42" rx="3" ry="1.5" fill="#FFF8EE"/>
-  <ellipse cx="64" cy="42" rx="3" ry="1.5" fill="#FFF8EE"/>
-  <ellipse cx="50" cy="59" rx="4.5" ry="3" fill="#4A3E3D"/>
-  <path d="M50 62 Q45 68 41 65 M50 62 Q55 68 59 65" stroke="#4A3E3D" stroke-width="1.8" stroke-linecap="round" fill="none"/>
-  <ellipse cx="26" cy="56" rx="4.5" ry="3" fill="#FF8A80" opacity="0.6"/>
-  <ellipse cx="74" cy="56" rx="4.5" ry="3" fill="#FF8A80" opacity="0.6"/>
-</svg>`
-  },
+  { id: 'sticker-chrome-star', name: 'Chrome Star', category: 'Skena', svg: dieCut(chromeStar, CHROME) },
+  { id: 'sticker-barbed-heart', name: 'Barbed Heart', category: 'Skena', svg: dieCut(barbedHeart, gradient('red', [[0, '#FF5D73'], [60, '#E0183C'], [100, '#8F0A2A']])) },
+  { id: 'sticker-y2k-shades', name: 'Y2K Shades', category: 'Skena', svg: dieCut(shades) },
+  { id: 'sticker-vinyl', name: 'Piringan Hitam', category: 'Skena', svg: dieCut(vinyl) },
+  { id: 'sticker-cassette', name: 'Kaset Mixtape', category: 'Skena', svg: dieCut(cassette) },
+  { id: 'sticker-headphones', name: 'Headphone', category: 'Skena', svg: dieCut(headphones, CHROME) },
+  { id: 'sticker-acid-smiley', name: 'Acid Smiley', category: 'Skena', svg: dieCut(acidSmiley) },
+  { id: 'sticker-flame', name: 'Api Membara', category: 'Skena', svg: dieCut(flame) },
+  { id: 'sticker-skena-label', name: 'Label Skena', category: 'Skena', svg: dieCut(skenaLabel) },
+  { id: 'sticker-ootd', name: 'OOTD', category: 'Skena', svg: dieCut(ootdBurst) },
+  { id: 'sticker-sneaker', name: 'Sneaker High-Top', category: 'Skena', svg: dieCut(sneaker) },
+  { id: 'sticker-digicam', name: 'Digicam Flash', category: 'Skena', svg: dieCut(digicam, CHROME) },
 
-  // 2. Ribbons & Bows
-  {
-    id: 'sticker-coquette-bow',
-    name: 'Coquette Pink Bow',
-    category: 'Ribbons',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <path d="M50 44 C34 26, 12 30, 20 54 C26 70, 44 54, 50 48 Z" fill="#F8BBD0" stroke="#C2185B" stroke-width="2.2" stroke-linejoin="round"/>
-  <path d="M50 44 C66 26, 88 30, 80 54 C74 70, 56 54, 50 48 Z" fill="#F8BBD0" stroke="#C2185B" stroke-width="2.2" stroke-linejoin="round"/>
-  <path d="M30 40 C24 38, 22 46, 26 50" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" fill="none"/>
-  <path d="M70 40 C76 38, 78 46, 74 50" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" fill="none"/>
-  <path d="M46 50 C40 68, 28 80, 24 88 C32 82, 40 82, 46 72 Z" fill="#F48FB1" stroke="#C2185B" stroke-width="2" stroke-linejoin="round"/>
-  <path d="M54 50 C60 68, 72 80, 76 88 C68 82, 60 82, 54 72 Z" fill="#F48FB1" stroke="#C2185B" stroke-width="2" stroke-linejoin="round"/>
-  <ellipse cx="50" cy="46" rx="8" ry="7" fill="#EC407A" stroke="#C2185B" stroke-width="2.2"/>
-  <circle cx="48" cy="44" r="2" fill="#FFFFFF"/>
-</svg>`
-  },
-  {
-    id: 'sticker-dainty-ribbon',
-    name: 'Dainty Rose Ribbon',
-    category: 'Ribbons',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <path d="M50 40 C38 24, 16 32, 24 50 C32 64, 46 48, 50 44 Z" fill="#FF80AB" stroke="#880E4F" stroke-width="2"/>
-  <path d="M50 40 C62 24, 84 32, 76 50 C68 64, 54 48, 50 44 Z" fill="#FF80AB" stroke="#880E4F" stroke-width="2"/>
-  <path d="M47 45 C43 60, 34 76, 30 84 C38 78, 44 78, 48 66 Z" fill="#FF4081" stroke="#880E4F" stroke-width="1.8"/>
-  <path d="M53 45 C57 60, 66 76, 70 84 C62 78, 56 78, 52 66 Z" fill="#FF4081" stroke="#880E4F" stroke-width="1.8"/>
-  <circle cx="50" cy="43" r="6" fill="#F50057" stroke="#880E4F" stroke-width="2"/>
-  <circle cx="48" cy="41" r="1.5" fill="#FFFFFF"/>
-</svg>`
-  },
-  {
-    id: 'sticker-lavender-bow',
-    name: 'Lavender Satin Bow',
-    category: 'Ribbons',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <path d="M50 46 C32 28, 14 36, 22 56 C28 70, 44 54, 50 50 Z" fill="#E1BEE7" stroke="#6A1B9A" stroke-width="2.2"/>
-  <path d="M50 46 C68 28, 86 36, 78 56 C72 70, 56 54, 50 50 Z" fill="#E1BEE7" stroke="#6A1B9A" stroke-width="2.2"/>
-  <path d="M46 52 C38 68, 30 82, 26 88 C34 82, 42 82, 47 70 Z" fill="#CE93D8" stroke="#6A1B9A" stroke-width="2"/>
-  <path d="M54 52 C62 68, 70 82, 74 88 C66 82, 58 82, 53 70 Z" fill="#CE93D8" stroke="#6A1B9A" stroke-width="2"/>
-  <circle cx="50" cy="48" r="7.5" fill="#AB47BC" stroke="#6A1B9A" stroke-width="2.2"/>
-  <circle cx="48" cy="46" r="2" fill="#FFFFFF"/>
-</svg>`
-  },
+  { id: 'sticker-cat', name: 'Kucing Krem', category: 'Cute', svg: dieCut(cat) },
+  { id: 'sticker-bunny', name: 'Kelinci Pita', category: 'Cute', svg: dieCut(bunny) },
+  { id: 'sticker-bear', name: 'Beruang Peluk', category: 'Cute', svg: dieCut(bear) },
+  { id: 'sticker-cloud', name: 'Awan Senyum', category: 'Cute', svg: dieCut(cloud, gradient('cloud', [[0, '#FFFFFF'], [100, '#CFE9FF']])) },
+  { id: 'sticker-glossy-heart', name: 'Hati Glossy', category: 'Cute', svg: dieCut(glossyHeart, gradient('pink', [[0, '#FFA3C4'], [100, '#FF3F7F']])) },
+  { id: 'sticker-coquette-bow', name: 'Pita Coquette', category: 'Cute', svg: dieCut(bow(50, 40, 1.36, '#FFB3CB', '#F0739B')) },
+  { id: 'sticker-strawberry', name: 'Stroberi', category: 'Cute', svg: dieCut(strawberry) },
+  { id: 'sticker-cherries', name: 'Ceri Kembar', category: 'Cute', svg: dieCut(cherries) },
+  { id: 'sticker-daisy', name: 'Bunga Daisy', category: 'Cute', svg: dieCut(daisy) },
+  { id: 'sticker-cupcake', name: 'Cupcake', category: 'Cute', svg: dieCut(cupcake) },
+  { id: 'sticker-smiling-star', name: 'Bintang Senyum', category: 'Cute', svg: dieCut(smilingStar, gradient('gold', [[0, '#FFF09A'], [100, '#FFC22E']])) },
+  { id: 'sticker-ice-cream', name: 'Es Krim', category: 'Cute', svg: dieCut(iceCream) },
 
-  // 3. Love & Flowers
-  {
-    id: 'sticker-sparkle-heart',
-    name: 'Glitter Sparkle Heart',
-    category: 'Love & Flowers',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <path d="M50 82 C20 62, 10 38, 26 22 C38 10, 48 20, 50 26 C52 20, 62 10, 74 22 C90 38, 80 62, 50 82 Z" fill="#FF69B4" stroke="#D81B60" stroke-width="2.5" stroke-linejoin="round"/>
-  <path d="M30 28 C26 34, 26 42, 32 46" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" fill="none"/>
-  <path d="M78 18 L80 12 L82 18 L88 20 L82 22 L80 28 L78 22 L72 20 Z" fill="#FFEE58" stroke="#F57F17" stroke-width="1.2"/>
-  <path d="M18 64 L20 60 L22 64 L26 65 L22 66 L20 70 L18 66 L14 65 Z" fill="#FFEE58" stroke="#F57F17" stroke-width="1.2"/>
-  <circle cx="70" cy="56" r="2" fill="#FFFFFF"/>
-</svg>`
-  },
-  {
-    id: 'sticker-sakura-flower',
-    name: 'Cherry Blossom Sakura',
-    category: 'Love & Flowers',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <g stroke="#C2185B" stroke-width="2" fill="#FCE4EC">
-    <path d="M50 50 C40 25, 60 25, 50 12 C40 25, 60 25, 50 50 Z" />
-    <path d="M50 50 C75 40, 75 60, 88 50 C75 40, 75 60, 50 50 Z" />
-    <path d="M50 50 C60 75, 40 75, 50 88 C60 75, 40 75, 50 50 Z" />
-    <path d="M50 50 C25 60, 25 40, 12 50 C25 60, 25 40, 50 50 Z" />
-    <path d="M50 50 C28 28, 40 18, 22 22 C18 40, 28 28, 50 50 Z" />
-    <path d="M50 50 C72 28, 60 18, 78 22 C82 40, 72 28, 50 50 Z" />
-  </g>
-  <circle cx="50" cy="50" r="7" fill="#FF80AB" stroke="#C2185B" stroke-width="1.8"/>
-  <circle cx="50" cy="50" r="3" fill="#FFF59D"/>
-</svg>`
-  },
-  {
-    id: 'sticker-pink-daisy',
-    name: 'Smiling Pink Daisy',
-    category: 'Love & Flowers',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <g fill="#F8BBD0" stroke="#AD1457" stroke-width="2">
-    <circle cx="50" cy="22" r="12"/>
-    <circle cx="78" cy="50" r="12"/>
-    <circle cx="50" cy="78" r="12"/>
-    <circle cx="22" cy="50" r="12"/>
-    <circle cx="70" cy="30" r="12"/>
-    <circle cx="70" cy="70" r="12"/>
-    <circle cx="30" cy="70" r="12"/>
-    <circle cx="30" cy="30" r="12"/>
-  </g>
-  <circle cx="50" cy="50" r="16" fill="#FFEE58" stroke="#F57F17" stroke-width="2.2"/>
-  <circle cx="44" cy="46" r="2.2" fill="#4A3E3D"/>
-  <circle cx="56" cy="46" r="2.2" fill="#4A3E3D"/>
-  <ellipse cx="40" cy="52" rx="2.5" ry="1.5" fill="#FF8A80" opacity="0.7"/>
-  <ellipse cx="60" cy="52" rx="2.5" ry="1.5" fill="#FF8A80" opacity="0.7"/>
-  <path d="M46 54 Q50 58 54 54" stroke="#4A3E3D" stroke-width="1.8" stroke-linecap="round" fill="none"/>
-</svg>`
-  },
-  {
-    id: 'sticker-tulip-pastel',
-    name: 'Pastel Tulip',
-    category: 'Love & Flowers',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <path d="M50 48 Q50 82 48 88" stroke="#66BB6A" stroke-width="3" stroke-linecap="round" fill="none"/>
-  <path d="M50 68 Q36 60 32 78 Q44 76 50 68 Z" fill="#81C784" stroke="#388E3C" stroke-width="1.8"/>
-  <path d="M50 64 Q64 54 68 72 Q56 70 50 64 Z" fill="#81C784" stroke="#388E3C" stroke-width="1.8"/>
-  <path d="M50 14 C32 14, 26 36, 38 48 C46 54, 54 54, 62 48 C74 36, 68 14, 50 14 Z" fill="#FF4081" stroke="#AD1457" stroke-width="2.2"/>
-  <path d="M50 14 C44 26, 44 46, 50 52 C56 46, 56 26, 50 14 Z" fill="#FF80AB" stroke="#AD1457" stroke-width="1.8"/>
-  <path d="M36 28 C34 34, 36 40, 40 44" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" fill="none"/>
-</svg>`
-  },
-
-  // 4. Fruits
-  {
-    id: 'sticker-sweet-strawberry',
-    name: 'Sweet Strawberry',
-    category: 'Fruits',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <path d="M50 28 C74 28, 86 52, 68 78 C58 92, 42 92, 32 78 C14 52, 26 28, 50 28 Z" fill="#FF1744" stroke="#B71C1C" stroke-width="2.5" stroke-linejoin="round"/>
-  <path d="M30 42 C26 48, 28 58, 34 66" stroke="#FF8A80" stroke-width="2" stroke-linecap="round" fill="none"/>
-  <g fill="#FFF9C4" stroke="#E65100" stroke-width="0.8">
-    <ellipse cx="42" cy="40" rx="1.5" ry="2.2"/>
-    <ellipse cx="58" cy="40" rx="1.5" ry="2.2"/>
-    <ellipse cx="50" cy="50" rx="1.5" ry="2.2"/>
-    <ellipse cx="36" cy="56" rx="1.5" ry="2.2"/>
-    <ellipse cx="64" cy="56" rx="1.5" ry="2.2"/>
-    <ellipse cx="44" cy="66" rx="1.5" ry="2.2"/>
-    <ellipse cx="56" cy="66" rx="1.5" ry="2.2"/>
-    <ellipse cx="50" cy="78" rx="1.5" ry="2.2"/>
-  </g>
-  <path d="M50 14 Q52 24 50 28" stroke="#4CAF50" stroke-width="3" stroke-linecap="round" fill="none"/>
-  <path d="M50 28 C42 16, 26 24, 34 32 C40 32, 46 30, 50 28 Z" fill="#66BB6A" stroke="#2E7D32" stroke-width="1.8"/>
-  <path d="M50 28 C58 16, 74 24, 66 32 C60 32, 54 30, 50 28 Z" fill="#66BB6A" stroke="#2E7D32" stroke-width="1.8"/>
-  <path d="M50 28 C46 22, 54 22, 50 34 Z" fill="#81C784" stroke="#2E7D32" stroke-width="1.5"/>
-</svg>`
-  },
-  {
-    id: 'sticker-twin-cherries',
-    name: 'Twin Cherries',
-    category: 'Fruits',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <path d="M34 60 C38 36, 52 24, 64 16" stroke="#4CAF50" stroke-width="2.5" stroke-linecap="round" fill="none"/>
-  <path d="M68 64 C64 42, 60 28, 64 16" stroke="#4CAF50" stroke-width="2.5" stroke-linecap="round" fill="none"/>
-  <path d="M64 16 C76 12, 84 22, 74 28 C68 28, 64 22, 64 16 Z" fill="#81C784" stroke="#2E7D32" stroke-width="1.8"/>
-  <circle cx="34" cy="66" r="18" fill="#D50000" stroke="#5F0909" stroke-width="2.5"/>
-  <circle cx="30" cy="60" r="3.5" fill="#FF8A80"/>
-  <circle cx="68" cy="70" r="18" fill="#D50000" stroke="#5F0909" stroke-width="2.5"/>
-  <circle cx="64" cy="64" r="3.5" fill="#FF8A80"/>
-  <circle cx="28" cy="66" r="1.8" fill="#4A3E3D"/>
-  <circle cx="38" cy="66" r="1.8" fill="#4A3E3D"/>
-  <path d="M31 70 Q33 73 35 70" stroke="#4A3E3D" stroke-width="1.2" stroke-linecap="round" fill="none"/>
-  <circle cx="62" cy="70" r="1.8" fill="#4A3E3D"/>
-  <circle cx="72" cy="70" r="1.8" fill="#4A3E3D"/>
-  <path d="M65 74 Q67 77 69 74" stroke="#4A3E3D" stroke-width="1.2" stroke-linecap="round" fill="none"/>
-</svg>`
-  },
-  {
-    id: 'sticker-juicy-peach',
-    name: 'Juicy Pastel Peach',
-    category: 'Fruits',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <path d="M48 24 C56 12, 70 16, 64 26 C58 28, 52 26, 48 24 Z" fill="#81C784" stroke="#2E7D32" stroke-width="1.8"/>
-  <path d="M50 26 C28 26, 16 48, 30 72 C42 90, 50 88, 50 86 C50 88, 58 90, 70 72 C84 48, 72 26, 50 26 Z" fill="#FFAB91" stroke="#BF360C" stroke-width="2.5"/>
-  <path d="M50 26 Q48 54 50 78" stroke="#FF5722" stroke-width="2" stroke-linecap="round" fill="none"/>
-  <ellipse cx="32" cy="58" rx="5" ry="3" fill="#FF7043" opacity="0.6"/>
-  <ellipse cx="68" cy="58" rx="5" ry="3" fill="#FF7043" opacity="0.6"/>
-  <circle cx="36" cy="50" r="2.5" fill="#4A3E3D"/>
-  <circle cx="64" cy="50" r="2.5" fill="#4A3E3D"/>
-  <path d="M47 56 Q50 60 53 56" stroke="#4A3E3D" stroke-width="1.5" stroke-linecap="round" fill="none"/>
-</svg>`
-  },
-
-  // 5. Birthday & Celebrations
-  {
-    id: 'sticker-birthday-cupcake',
-    name: 'Birthday Cupcake',
-    category: 'Birthday',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <polygon points="28,58 72,58 64,88 36,88" fill="#80DEEA" stroke="#00838F" stroke-width="2.2"/>
-  <line x1="36" y1="58" x2="42" y2="88" stroke="#00838F" stroke-width="1.5"/>
-  <line x1="50" y1="58" x2="50" y2="88" stroke="#00838F" stroke-width="1.5"/>
-  <line x1="64" y1="58" x2="58" y2="88" stroke="#00838F" stroke-width="1.5"/>
-  <path d="M22 58 C18 48, 30 40, 42 42 C46 32, 58 32, 64 38 C74 36, 82 46, 78 58 Z" fill="#F8BBD0" stroke="#C2185B" stroke-width="2.5" stroke-linejoin="round"/>
-  <circle cx="34" cy="48" r="1.8" fill="#FFD54F"/>
-  <circle cx="48" cy="44" r="1.8" fill="#69F0AE"/>
-  <circle cx="62" cy="46" r="1.8" fill="#BA68C8"/>
-  <circle cx="42" cy="54" r="1.8" fill="#FF8A80"/>
-  <circle cx="58" cy="54" r="1.8" fill="#40C4FF"/>
-  <rect x="47" y="22" width="6" height="18" fill="#FFF59D" stroke="#F57F17" stroke-width="1.5"/>
-  <path d="M50 10 C46 16, 46 20, 50 22 C54 20, 54 16, 50 10 Z" fill="#FF7043" stroke="#D84315" stroke-width="1.2"/>
-</svg>`
-  },
-  {
-    id: 'sticker-celebration-cake',
-    name: 'Celebration Cake',
-    category: 'Birthday',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <rect x="20" y="56" width="60" height="30" rx="6" fill="#F8BBD0" stroke="#AD1457" stroke-width="2.5"/>
-  <path d="M20 62 Q28 70 35 62 Q42 70 50 62 Q58 70 65 62 Q72 70 80 62 L80 56 L20 56 Z" fill="#FFFFFF" stroke="#AD1457" stroke-width="1.8"/>
-  <rect x="28" y="38" width="44" height="20" rx="4" fill="#E1BEE7" stroke="#6A1B9A" stroke-width="2.2"/>
-  <path d="M28 44 Q34 50 39 44 Q44 50 50 44 Q56 50 61 44 Q66 50 72 44 L72 38 L28 38 Z" fill="#FFFFFF" stroke="#6A1B9A" stroke-width="1.5"/>
-  <circle cx="36" cy="34" r="4.5" fill="#D50000" stroke="#4A3E3D" stroke-width="1.5"/>
-  <circle cx="50" cy="34" r="4.5" fill="#D50000" stroke="#4A3E3D" stroke-width="1.5"/>
-  <circle cx="64" cy="34" r="4.5" fill="#D50000" stroke="#4A3E3D" stroke-width="1.5"/>
-  <rect x="48" y="16" width="4" height="14" fill="#FFEE58" stroke="#F57F17" stroke-width="1.2"/>
-  <path d="M50 8 C47 12, 47 14, 50 16 C53 14, 53 12, 50 8 Z" fill="#FF5722"/>
-</svg>`
-  },
-
-  // 6. Stars & Butterflies
-  {
-    id: 'sticker-sparkle-star',
-    name: 'Golden Sparkle Star',
-    category: 'Stars & Magic',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <path d="M50 8 C48 34, 34 48, 8 50 C34 52, 48 66, 50 92 C52 66, 66 52, 92 50 C66 48, 52 34, 50 8 Z" fill="#FFD54F" stroke="#FF8F00" stroke-width="2.5" stroke-linejoin="round"/>
-  <circle cx="50" cy="50" r="8" fill="#FFF9C4"/>
-  <circle cx="48" cy="48" r="3" fill="#FFFFFF"/>
-  <circle cx="78" cy="22" r="3" fill="#FFEE58"/>
-  <circle cx="22" cy="78" r="2.5" fill="#FFEE58"/>
-</svg>`
-  },
-  {
-    id: 'sticker-lavender-butterfly',
-    name: 'Pastel Butterfly',
-    category: 'Stars & Magic',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <path d="M50 46 C42 18, 14 24, 18 52 C22 66, 44 56, 50 48 Z" fill="#E1BEE7" stroke="#4A148C" stroke-width="2.2"/>
-  <path d="M50 46 C58 18, 86 24, 82 52 C78 66, 56 56, 50 48 Z" fill="#E1BEE7" stroke="#4A148C" stroke-width="2.2"/>
-  <path d="M50 50 C40 56, 24 64, 28 78 C34 86, 48 72, 50 54 Z" fill="#F8BBD0" stroke="#880E4F" stroke-width="2"/>
-  <path d="M50 50 C60 56, 76 64, 72 78 C66 86, 52 72, 50 54 Z" fill="#F8BBD0" stroke="#880E4F" stroke-width="2"/>
-  <ellipse cx="50" cy="52" rx="3.5" ry="16" fill="#4A3E3D"/>
-  <circle cx="50" cy="34" r="4.5" fill="#4A3E3D"/>
-  <path d="M48 32 Q42 22 36 24" stroke="#4A3E3D" stroke-width="1.8" stroke-linecap="round" fill="none"/>
-  <path d="M52 32 Q58 22 64 24" stroke="#4A3E3D" stroke-width="1.8" stroke-linecap="round" fill="none"/>
-  <circle cx="32" cy="40" r="3.5" fill="#FFFFFF"/>
-  <circle cx="68" cy="40" r="3.5" fill="#FFFFFF"/>
-</svg>`
-  },
-  {
-    id: 'sticker-twinkle-cluster',
-    name: 'Twinkle Stars Trio',
-    category: 'Stars & Magic',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <!-- Big Pink Star -->
-  <path d="M42 20 L46 36 L62 40 L46 44 L42 60 L38 44 L22 40 L38 36 Z" fill="#FF80AB" stroke="#C2185B" stroke-width="2" stroke-linejoin="round"/>
-  <!-- Medium Yellow Star -->
-  <path d="M72 48 L75 58 L85 61 L75 64 L72 74 L69 64 L59 61 L69 58 Z" fill="#FFF59D" stroke="#F57F17" stroke-width="1.8" stroke-linejoin="round"/>
-  <!-- Small Blue Star -->
-  <path d="M26 66 L28 73 L35 75 L28 77 L26 84 L24 77 L17 75 L24 73 Z" fill="#80D8FF" stroke="#0091EA" stroke-width="1.5" stroke-linejoin="round"/>
-  <circle cx="70" cy="24" r="2.5" fill="#FFD54F"/>
-  <circle cx="20" cy="28" r="2" fill="#FF80AB"/>
-</svg>`
-  },
-
-  // 7. Vintage Camera & Film
-  {
-    id: 'sticker-retro-camera',
-    name: 'Retro Pastel Camera',
-    category: 'Vintage & Deco',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <rect x="16" y="32" width="68" height="48" rx="8" fill="#B2DFDB" stroke="#004D40" stroke-width="2.5"/>
-  <rect x="22" y="24" width="20" height="10" rx="3" fill="#80CBC4" stroke="#004D40" stroke-width="2"/>
-  <circle cx="72" cy="26" r="4.5" fill="#FF8A80" stroke="#004D40" stroke-width="1.8"/>
-  <rect x="16" y="44" width="68" height="8" fill="#E0F2F1"/>
-  <circle cx="50" cy="56" r="18" fill="#ECEFF1" stroke="#004D40" stroke-width="2.5"/>
-  <circle cx="50" cy="56" r="12" fill="#263238"/>
-  <circle cx="50" cy="56" r="7" fill="#37474F"/>
-  <circle cx="47" cy="53" r="2.5" fill="#80D8FF"/>
-  <circle cx="28" cy="40" r="3.5" fill="#FFF59D" stroke="#004D40" stroke-width="1.5"/>
-</svg>`
-  },
-  {
-    id: 'sticker-vintage-film',
-    name: 'Vintage Film Strip',
-    category: 'Vintage & Deco',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <rect x="14" y="25" width="72" height="50" rx="4" fill="#263238" stroke="#000000" stroke-width="2.5"/>
-  <!-- Top sprocket holes -->
-  <rect x="20" y="28" width="6" height="5" rx="1" fill="#FFFFFF"/>
-  <rect x="32" y="28" width="6" height="5" rx="1" fill="#FFFFFF"/>
-  <rect x="44" y="28" width="6" height="5" rx="1" fill="#FFFFFF"/>
-  <rect x="56" y="28" width="6" height="5" rx="1" fill="#FFFFFF"/>
-  <rect x="68" y="28" width="6" height="5" rx="1" fill="#FFFFFF"/>
-  <!-- Frames -->
-  <rect x="22" y="38" width="24" height="24" rx="2" fill="#ECEFF1"/>
-  <path d="M26 56 L34 46 L42 56 Z" fill="#90A4AE"/>
-  <circle cx="38" cy="44" r="2.5" fill="#FFB74D"/>
-  <rect x="52" y="38" width="24" height="24" rx="2" fill="#ECEFF1"/>
-  <path d="M64 54 C58 48, 54 42, 60 38 C64 36, 68 40, 72 44 Z" fill="#F48FB1"/>
-  <!-- Bottom sprocket holes -->
-  <rect x="20" y="67" width="6" height="5" rx="1" fill="#FFFFFF"/>
-  <rect x="32" y="67" width="6" height="5" rx="1" fill="#FFFFFF"/>
-  <rect x="44" y="67" width="6" height="5" rx="1" fill="#FFFFFF"/>
-  <rect x="56" y="67" width="6" height="5" rx="1" fill="#FFFFFF"/>
-  <rect x="68" y="67" width="6" height="5" rx="1" fill="#FFFFFF"/>
-</svg>`
-  },
-
-  // 8. Scrapbook Decorations
-  {
-    id: 'sticker-washi-tape',
-    name: 'Gingham Washi Tape',
-    category: 'Vintage & Deco',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <g transform="rotate(-15 50 50)">
-    <rect x="12" y="36" width="76" height="28" fill="#F8BBD0" stroke="#E91E63" stroke-width="1.5" stroke-dasharray="3 3" opacity="0.9"/>
-    <!-- Gingham Pattern lines -->
-    <line x1="24" y1="36" x2="24" y2="64" stroke="#F06292" stroke-width="2.5" opacity="0.6"/>
-    <line x1="38" y1="36" x2="38" y2="64" stroke="#F06292" stroke-width="2.5" opacity="0.6"/>
-    <line x1="52" y1="36" x2="52" y2="64" stroke="#F06292" stroke-width="2.5" opacity="0.6"/>
-    <line x1="66" y1="36" x2="66" y2="64" stroke="#F06292" stroke-width="2.5" opacity="0.6"/>
-    <line x1="12" y1="44" x2="88" y2="44" stroke="#F06292" stroke-width="2.5" opacity="0.6"/>
-    <line x1="12" y1="56" x2="88" y2="56" stroke="#F06292" stroke-width="2.5" opacity="0.6"/>
-    <!-- Torn ends -->
-    <path d="M12 36 L15 43 L12 50 L15 57 L12 64" stroke="#E91E63" stroke-width="1.5" fill="none"/>
-    <path d="M88 36 L85 43 L88 50 L85 57 L88 64" stroke="#E91E63" stroke-width="1.5" fill="none"/>
-  </g>
-</svg>`
-  },
-  {
-    id: 'sticker-postage-stamp',
-    name: 'Postage Stamp Heart',
-    category: 'Vintage & Deco',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <rect x="20" y="16" width="60" height="68" rx="2" fill="#FFF9C4" stroke="#795548" stroke-width="2" stroke-dasharray="4 4"/>
-  <rect x="26" y="22" width="48" height="56" fill="#FCE4EC" stroke="#C2185B" stroke-width="1.5"/>
-  <path d="M50 56 C38 44, 34 34, 42 28 C48 24, 50 30, 50 32 C50 30, 52 24, 58 28 C66 34, 62 44, 50 56 Z" fill="#E91E63"/>
-  <text x="50" y="70" font-family="sans-serif" font-size="7" font-weight="bold" fill="#880E4F" text-anchor="middle">UNISMILES</text>
-  <text x="68" y="32" font-family="sans-serif" font-size="6" font-weight="bold" fill="#880E4F">10¢</text>
-</svg>`
-  },
-  {
-    id: 'sticker-heart-paperclip',
-    name: 'Heart Wire Paperclip',
-    category: 'Vintage & Deco',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <path d="M50 78 C28 56, 18 36, 32 20 C42 10, 48 18, 50 24 C52 18, 58 10, 68 20 C82 36, 72 56, 50 78 Z" fill="none" stroke="#D4AF37" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M50 64 C36 48, 28 34, 38 24 C44 18, 48 24, 50 28 C52 24, 56 18, 62 24 C72 34, 64 48, 50 64 Z" fill="none" stroke="#D4AF37" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="50" cy="78" r="2.5" fill="#FFF59D"/>
-</svg>`
-  },
-  {
-    id: 'sticker-star-pushpin',
-    name: 'Star Pushpin Deco',
-    category: 'Vintage & Deco',
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-  <!-- Shadow -->
-  <ellipse cx="54" cy="62" rx="18" ry="8" fill="#000000" opacity="0.25"/>
-  <!-- Pin Needle -->
-  <line x1="50" y1="48" x2="54" y2="62" stroke="#78909C" stroke-width="3" stroke-linecap="round"/>
-  <!-- Star Head -->
-  <polygon points="50,18 56,32 72,32 58,42 64,56 50,46 36,56 42,42 28,32 44,32" fill="#FFEE58" stroke="#F57F17" stroke-width="2.5" stroke-linejoin="round"/>
-  <polygon points="50,24 54,34 64,34 56,40 60,50 50,42 40,50 44,40 36,34 46,34" fill="#FFF9C4"/>
-</svg>`
-  }
+  { id: 'sticker-finger-heart', name: 'Finger Heart', category: 'Korea', svg: dieCut(fingerHeart) },
+  { id: 'sticker-saranghae', name: 'Saranghae', category: 'Korea', svg: dieCut(saranghae) },
+  { id: 'sticker-annyeong', name: 'Annyeong', category: 'Korea', svg: dieCut(annyeong) },
+  { id: 'sticker-choego', name: 'Choego', category: 'Korea', svg: dieCut(choego) },
+  { id: 'sticker-lightstick', name: 'Lightstick', category: 'Korea', svg: dieCut(lightstick, gradient('glow', [[0, '#FFF3FA'], [100, '#E3D4FF']])) },
+  { id: 'sticker-photo-strip', name: 'Photo Strip', category: 'Korea', svg: dieCut(photoStrip) },
+  { id: 'sticker-banana-milk', name: 'Banana Milk', category: 'Korea', svg: dieCut(bananaMilk) },
+  { id: 'sticker-bungeoppang', name: 'Bungeoppang', category: 'Korea', svg: dieCut(fishBread) },
+  { id: 'sticker-gimbap', name: 'Gimbap', category: 'Korea', svg: dieCut(gimbap) },
+  { id: 'sticker-sakura', name: 'Sakura', category: 'Korea', svg: dieCut(sakura) },
+  { id: 'sticker-tulip-bouquet', name: 'Buket Tulip', category: 'Korea', svg: dieCut(bouquet) },
+  { id: 'sticker-doodle-hearts', name: 'Doodle Hati', category: 'Korea', svg: dieCut(doodleHearts) },
 ];
 
 export function getDefaultScrapbookAssets(): Array<{
   id: string;
   name: string;
-  category: string;
+  category: StickerCategory;
   type: 'sticker';
   url: string;
   resolvedUrl: string;
@@ -478,3 +528,7 @@ export function getDefaultScrapbookAssets(): Array<{
   });
 }
 
+const categoryByName = new Map(STICKER_DEFINITIONS.map(item => [item.name, item.category]));
+
+/** Gaya stiker. Stiker bawaan yang sudah diunggah ke server dikenali dari namanya. */
+export const getStickerGroup = (name: string): StickerCategory | 'Unggahan' => categoryByName.get(name) ?? 'Unggahan';

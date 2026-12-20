@@ -1,67 +1,164 @@
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Stylish&family=Gochi+Hand&display=swap');
 @import "tailwindcss";
+
+/* Palet mengikuti layar kiosk: navy, lime, kuning, oranye, ungu, dan krem. */
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 @theme {
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  
-  --color-background: var(--background-top);
-  --color-card: #1E293B;
-  --color-card-hover: #26334d;
-  --color-primary: #FFB800; /* Cyber Gold */
-  --color-secondary: #FF6B00; /* Energy Orange */
-  --color-accent: #FFB800;
-  --color-border: #2f486d;
-  --color-foreground: #F1F5F9;
-  --color-muted: #94A3B8;
+  --font-display: "Stylish", "Plus Jakarta Sans", ui-sans-serif, sans-serif;
+  --font-hand: "Gochi Hand", "Caveat", cursive;
+
+  --color-background: #FFF8EC;
+  --color-card: #FFFFFF;
+  --color-card-hover: #FFFBF3;
+  --color-well: #FBF3E5;      /* kolom isian, kepala tabel, area di dalam kartu */
+  --color-line: #E8DDCA;
+  --color-baby: #D5E2FA;
+  --color-sky: #6E98E0;
+  /* Tombol kuning, tulisan ungu: dua peran primary dipisah supaya selalu terbaca */
+  --color-primary: #4F0AB5;
+  --background-color-primary: #FFE24D;
+  --background-color-primary-hover: #FFD61F;
+  --color-primary-hover: #3E0791;
+  --color-primary-foreground: #1E0A3C;
+  --color-secondary: #B83A0C;
+  --color-accent: #B83A0C;
+  --color-border: #E8DDCA;
+  --color-foreground: #1E1240;
+  --color-muted: #5D5A78;
+
+  /* Tetap sama di kedua mode */
+  --color-ink: #1E0A3C;
+  --color-navy: #0B1733;
+  --color-navy-soft: #1A3059;
+  --color-cream: #FFF2DD;
+  --color-lime: #C4F56A;
+  --color-orange: #FF6D33;
+
+  --shadow-soft: 0 12px 32px -12px rgb(11 23 51 / 0.28);
 }
 
 :root {
-  --background-top: #10172A;
-  --background-bottom: #223148;
-  --card: #1E293B;
-  --card-hover: #26334d;
-  --border: #2f486d;
-  --foreground: #F1F5F9;
-  --muted: #94A3B8;
-  --primary: #FFB800; /* Cyber Gold */
-  --primary-foreground: #10172A;
+  color-scheme: light;
+  --wave-1: #E3ECFC;
+  --wave-2: #FFE3CF;
+  --chart-1: #5A1FC4;
+  --chart-2: #E2571E;
+  --chart-3: #2F7BD9;
+  --chart-4: #B07C00;
+  --chart-5: #C42F76;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --color-background: #0B1733;
+  --color-card: #14264A;
+  --color-card-hover: #1A3059;
+  --color-well: #0F1E3F;
+  --color-line: #2C436E;
+  --color-baby: #2B4779;
+  --color-sky: #6A94DE;
+  --color-primary: #C4F56A;
+  --color-primary-hover: #D6FA94;
+  --color-secondary: #FF9B70;
+  --color-accent: #FF9B70;
+  --color-border: #2C436E;
+  --color-foreground: #FFF2DD;
+  --color-muted: #B3BFD9;
+
+  --color-red-700: #FF9D94;
+  --color-red-800: #FFB3AB;
+  --color-emerald-700: #7BE3A6;
+  --color-amber-800: #FFD36B;
+  --color-red-50: #3A2440;
+  --color-red-100: #45263F;
+  --color-red-200: #5A2E47;
+  --color-emerald-100: #1D4A4C;
+
+  --wave-1: #132A52;
+  --wave-2: #1F3F63;
+  --chart-1: #6FA820;
+  --chart-2: #9B6BE8;
+  --chart-3: #E8602C;
+  --chart-4: #4F86E8;
+  --chart-5: #B8900F;
 }
 
 @layer base {
   body {
-    @apply text-foreground font-sans antialiased min-h-screen text-sm;
-    background: linear-gradient(to bottom, var(--background-top), var(--background-bottom));
-    background-attachment: fixed;
+    @apply bg-background text-foreground font-sans antialiased min-h-screen text-sm;
   }
-  
+
   h1, h2, h3, h4, h5, h6 {
-    @apply font-bold tracking-tight text-foreground;
+    @apply font-semibold text-foreground;
+  }
+
+  /* Huruf judul hanya punya satu ketebalan */
+  h1, h2, .font-display {
+    font-family: var(--font-display);
+    font-synthesis: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-sky);
+    outline-offset: 2px;
   }
 }
 
 .glass-panel {
-  @apply border border-white/5 rounded-3xl;
-  background: var(--card);
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4), 0 0 15px rgba(47, 72, 109, 0.1);
+  @apply border border-line rounded-3xl bg-card;
 }
 
 .btn-primary {
-  @apply bg-linear-to-r from-[#FF6B00] to-[#FFB800] text-[#10172A] font-black uppercase tracking-[0.2em] text-[10px] px-10 py-5 rounded-2xl transition-all hover:scale-[1.02] active:scale-[0.98] shadow-[0_0_15px_rgba(255,184,0,0.4)] flex items-center justify-center gap-3;
+  @apply bg-primary text-primary-foreground font-semibold text-sm px-5 py-2.5 rounded-full transition-colors hover:bg-primary-hover flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed;
 }
 
-.sidebar-menu-hover {
-  @apply hover:bg-[#FFB800]/5 hover:shadow-[0_0_20px_rgba(255,184,0,0.05)] transition-all duration-300;
+/* Tombol utama bergaya kiosk: kuning dengan tepi gelap dan bayangan tegas */
+button.bg-primary:not([role="switch"]) {
+  box-shadow: inset 0 0 0 2px var(--color-ink);
+}
+.btn-pop {
+  box-shadow: inset 0 0 0 2px var(--color-ink), 0 3px 0 var(--color-ink);
+}
+[data-theme="dark"] button.btn-pop {
+  box-shadow: inset 0 0 0 2px var(--color-ink), 0 3px 0 #050B1C;
 }
 
-/* Custom Scrollbar */
+/* Garis tipis dengan bintang di ujungnya, penanda bagian */
+.star-rule {
+  position: relative;
+  height: 1px;
+  background: var(--color-line);
+}
+.star-rule::before,
+.star-rule::after {
+  content: "";
+  position: absolute;
+  top: -6px;
+  width: 13px;
+  height: 13px;
+  background: var(--color-orange);
+  clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
+}
+.star-rule::before { left: 0; }
+.star-rule::after { right: 0; }
+
 ::-webkit-scrollbar {
-  width: 6px;
+  width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-track {
-  @apply bg-transparent;
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  @apply bg-white/5 rounded-full hover:bg-white/10 transition-colors;
+  background: color-mix(in srgb, var(--color-muted) 45%, transparent);
+  border-radius: 999px;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

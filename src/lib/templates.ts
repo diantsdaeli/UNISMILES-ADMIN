@@ -1,5 +1,5 @@
 import api from './api';
-import { resolvePublicUrl } from './urls';
+import { resolvePublicUrl, toStoredAssetPath } from './urls';
 
 export interface GradientStop {
   color: string;
@@ -72,6 +72,8 @@ export interface CanvasLayoutConfig {
   elements?: TextElement[];
   assetElements?: AssetElement[];
   overlayUrl?: string;
+  /** Gambar frame berlubang: digambar di atas foto supaya foto mengikuti bentuk lubangnya. */
+  frameOnTop?: boolean;
   overlayAssetId?: string | number | null;
   [key: string]: unknown;
 }
@@ -577,6 +579,56 @@ export function assertMutationAllowed(targetBaseUrl: string, isCustomApi = false
  */
 export const ENABLE_BACKEND_MUTATIONS = false;
 
+/**
+ * MODE DATA ASLI
+ *
+ * Aktif untuk backend hosting (isHostedBackendUrl). Untuk backend lokal, dua syarat:
+ * 1. VITE_ENABLE_LOCAL_TEMPLATE_MUTATIONS=true (diset di .env.development.local,
+ *    sehingga tidak pernah ikut ke hasil build produksi).
+ * 2. Backend yang dituju berjalan di komputer ini (localhost / 127.0.0.1 / [::1]).
+ *
+ * Host lain tetap memakai ENABLE_BACKEND_MUTATIONS, yaitu terkunci.
+ */
+export function isLoopbackApiUrl(url?: string | null): boolean {
+  if (!url) return false;
+  try {
+    return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function localTemplateMutationFlag(): boolean {
+  const value =
+    (import.meta.env?.VITE_ENABLE_LOCAL_TEMPLATE_MUTATIONS as string | undefined) ??
+    (typeof process !== 'undefined' ? process.env?.VITE_ENABLE_LOCAL_TEMPLATE_MUTATIONS : undefined);
+  return value === 'true';
+}
+
+/** Backend UniSmiles yang sudah di-hosting. Admin membaca dan menyimpan data asli di sini. */
+export const HOSTED_BACKEND_HOST = 'backend-photobooth.uniinside.net';
+
+export function isHostedBackendUrl(url?: string | null): boolean {
+  if (!url) return false;
+  try {
+    const { protocol, hostname, port } = new URL(url);
+    return protocol === 'https:' && hostname.toLowerCase() === HOSTED_BACKEND_HOST && !port;
+  } catch {
+    return false;
+  }
+}
+
+/** Data asli: backend hosting, atau backend di komputer ini bila flag lokal menyala. */
+export function isTemplateLiveMode(baseUrl: string | undefined = api.defaults.baseURL): boolean {
+  return isHostedBackendUrl(baseUrl) || (localTemplateMutationFlag() && isLoopbackApiUrl(baseUrl));
+}
+
+/** Penjaga semua penyimpanan: lolos di mode data asli, selain itu memakai safeguard umum. */
+export function assertTemplateMutationAllowed(targetBaseUrl: string, isCustomApi = false): void {
+  if (!isCustomApi && isTemplateLiveMode(targetBaseUrl)) return;
+  assertMutationAllowed(targetBaseUrl, isCustomApi);
+}
+
 export interface ServiceExecutionOptions {
   simulate?: boolean;
   customApi?: import('axios').AxiosInstance;
@@ -631,7 +683,7 @@ export async function createTemplate(
   payload: CreateTemplatePayload,
   options?: ServiceExecutionOptions
 ): Promise<SimulationResult | { success: boolean; data?: unknown; message?: string }> {
-  const shouldSimulate = options?.simulate ?? (!options?.customApi && !ENABLE_BACKEND_MUTATIONS);
+  const shouldSimulate = options?.simulate ?? (!options?.customApi && !ENABLE_BACKEND_MUTATIONS && !isTemplateLiveMode());
   const validation = validateTemplatePayload(payload, false);
 
   if (shouldSimulate) {
@@ -651,7 +703,7 @@ export async function createTemplate(
   const targetBaseUrl = client.defaults.baseURL || '';
 
   // Safeguard Fail-Closed & Blacklist Check
-  assertMutationAllowed(targetBaseUrl, Boolean(options?.customApi));
+  assertTemplateMutationAllowed(targetBaseUrl, Boolean(options?.customApi));
 
   if (!validation.valid) {
     throw new Error(`Validasi payload gagal: ${validation.errors.join('; ')}`);
@@ -670,7 +722,7 @@ export async function updateTemplate(
   payload: UpdateTemplatePayload,
   options?: ServiceExecutionOptions
 ): Promise<SimulationResult | { success: boolean; data?: unknown; message?: string }> {
-  const shouldSimulate = options?.simulate ?? (!options?.customApi && !ENABLE_BACKEND_MUTATIONS);
+  const shouldSimulate = options?.simulate ?? (!options?.customApi && !ENABLE_BACKEND_MUTATIONS && !isTemplateLiveMode());
   const validation = validateTemplatePayload(payload, true);
 
   if (shouldSimulate) {
@@ -691,7 +743,7 @@ export async function updateTemplate(
   const targetBaseUrl = client.defaults.baseURL || '';
 
   // Safeguard Fail-Closed & Blacklist Check
-  assertMutationAllowed(targetBaseUrl, Boolean(options?.customApi));
+  assertTemplateMutationAllowed(targetBaseUrl, Boolean(options?.customApi));
 
   if (!validation.valid) {
     throw new Error(`Validasi payload gagal: ${validation.errors.join('; ')}`);
@@ -699,4 +751,79 @@ export async function updateTemplate(
 
   const response = await client.put(`/admin/templates/${id}`, payload);
   return response.data;
+}
+
+/**
+ * Membuat frame lalu mengembalikan ID aslinya.
+ *
+ * Backend tidak mengembalikan ID dan selalu menyimpan frame baru sebagai aktif,
+ * jadi ID dicari dari daftar terbaru dan draft dinonaktifkan sesudahnya.
+ */
+export async function createTemplateAndResolveId(
+  payload: CreateTemplatePayload
+): Promise<{ id: number | string | null; draftFailed: boolean }> {
+  const knownIds = new Set((await fetchTemplates()).map(t => t.id));
+  await createTemplate(payload, { simulate: false });
+
+  const created = (await fetchTemplates())
+    .filter(t => !knownIds.has(t.id) && t.name === payload.name)
+    .sort((a, b) => Number(b.backendId) - Number(a.backendId))[0];
+  const id = created?.backendId ?? null;
+
+  if (payload.is_active) return { id, draftFailed: false };
+  if (id === null) return { id, draftFailed: true };
+  try {
+    await updateTemplate(id, { is_active: false }, { simulate: false });
+    return { id, draftFailed: false };
+  } catch {
+    return { id, draftFailed: true };
+  }
+}
+
+/** Hapus frame (DELETE /admin/templates/:id, soft delete di backend). */
+export async function deleteTemplateById(id: string | number): Promise<void> {
+  assertTemplateMutationAllowed(api.defaults.baseURL || '');
+  await api.delete(`/admin/templates/${id}`);
+}
+
+/** Simpan harga kedua paket untuk semua frame pada satu layout. */
+export async function updateLayoutPrices(
+  layoutId: string,
+  digitalPrice: number,
+  digitalPrintPrice: number
+): Promise<void> {
+  assertTemplateMutationAllowed(api.defaults.baseURL || '');
+  await api.put(`/admin/templates/layout/${encodeURIComponent(layoutId)}/prices`, {
+    digital_price: digitalPrice,
+    digital_print_price: digitalPrintPrice,
+  });
+}
+
+/** Payload salinan frame: selalu draft, dengan gambar & slot yang sama. */
+export function buildDuplicateTemplatePayload(
+  template: Template,
+  fallbackPrices: { digital: number; print: number }
+): CreateTemplatePayload {
+  const digital = template.digitalPrice || fallbackPrices.digital;
+  const print = template.digitalPrintPrice || fallbackPrices.print;
+  const imagePath = template.frameType === 'png' ? toStoredAssetPath(template.imageUrl) : '';
+  return {
+    name: `${template.name} (Salinan)`.slice(0, 100),
+    layout_id: template.layoutId,
+    slot_count: template.slotCount,
+    price: digital,
+    digital_price: digital,
+    digital_print_price: print,
+    frame_type: template.frameType,
+    bg_color: template.bgColor,
+    accent_color: template.accentColor,
+    gradient_stops: template.gradientStops,
+    gradient_angle: template.gradientAngle,
+    gradient_style: template.gradientStyle,
+    text_elements: template.textElements,
+    layout_config: { ...template.layoutConfig, overlayUrl: imagePath },
+    image_url: '',
+    asset_id: null,
+    is_active: false,
+  };
 }

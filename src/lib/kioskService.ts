@@ -1,4 +1,4 @@
-import { ENABLE_BACKEND_MUTATIONS, VERIFIED_STAGING_ALLOWLIST, assertMutationAllowed } from './templates';
+import { ENABLE_BACKEND_MUTATIONS, VERIFIED_STAGING_ALLOWLIST, assertMutationAllowed, assertTemplateMutationAllowed } from './templates';
 import api from './api';
 import type { Kiosk } from '../KioskContext';
 
@@ -491,8 +491,12 @@ export function deserializeKioskResponse(raw: any): Kiosk {
   const name = String(rawKiosk.name || 'Unnamed Kiosk');
   const location = String(rawKiosk.location || '');
   const base_price = Number(rawKiosk.base_price !== undefined ? rawKiosk.base_price : (rawKiosk.price || 0));
-  const health = normalizeKioskTelemetry(rawKiosk.health || rawKiosk);
-  const lastHeartbeat = rawKiosk.lastHeartbeat || rawKiosk.last_heartbeat || rawKiosk.updated_at || null;
+  // reportedHealth adalah laporan mentah dari kiosk. Field datar lain (inkLevel, dst.)
+  // diisi angka bawaan oleh backend walau kiosk belum pernah melapor.
+  const health = normalizeKioskTelemetry(
+    'reportedHealth' in rawKiosk ? rawKiosk.reportedHealth : (rawKiosk.health || rawKiosk)
+  );
+  const lastHeartbeat = rawKiosk.lastHeartbeat || rawKiosk.last_heartbeat || null;
   const status = rawKiosk.status === 'restarting'
     ? 'restarting'
     : getComputedStatus(lastHeartbeat, rawKiosk.isSocketConnected);
@@ -570,3 +574,72 @@ export function auditKioskOperationSafety(): KioskOperationSafetyAudit {
   };
 }
 
+// ─── Operasi asli ke backend (mode lokal) ────────────────────────────────────
+
+function assertLive(): void {
+  assertTemplateMutationAllowed(api.defaults.baseURL || '');
+}
+
+const kioskPath = (id: string, suffix = '') => `/admin/kiosks/${encodeURIComponent(id)}${suffix}`;
+
+/** Token dipisah dari entitas kiosk supaya tidak ikut tersimpan atau tercetak. */
+export async function fetchKiosksLive(): Promise<{ kiosks: Kiosk[]; tokens: Map<string, string> }> {
+  const res = await api.get('/admin/kiosks');
+  const rows = Array.isArray(res.data?.data) ? res.data.data : [];
+  const tokens = new Map<string, string>();
+  const kiosks = rows.map((row: any) => {
+    if (row.api_key) tokens.set(String(row.id), String(row.api_key));
+    return { ...deserializeKioskResponse(row), hasCredentials: Boolean(row.api_key) };
+  });
+  return { kiosks, tokens };
+}
+
+export async function createKioskLive(
+  payload: KioskRegistrationPayload
+): Promise<{ kiosk: Kiosk; credentials: { deviceId: string; deviceToken: string } }> {
+  assertLive();
+  const res = await api.post('/admin/kiosks', serializeKioskPayload(payload));
+  const row = res.data?.data;
+  if (!row?.deviceToken) throw new Error('Backend tidak mengembalikan kunci perangkat.');
+  return { kiosk: deserializeKioskResponse(row), credentials: { deviceId: String(row.id), deviceToken: String(row.deviceToken) } };
+}
+
+export async function updateKioskLive(id: string, data: Partial<Kiosk>): Promise<Kiosk> {
+  assertLive();
+  const { name, location, base_price, config } = data;
+  const res = await api.put(kioskPath(id), { name, location, base_price, config });
+  return deserializeKioskResponse(res.data?.data);
+}
+
+export async function deleteKioskLive(id: string): Promise<void> {
+  assertLive();
+  await api.delete(kioskPath(id));
+}
+
+export async function regenerateKeyLive(id: string): Promise<{ deviceId: string; deviceToken: string }> {
+  assertLive();
+  const res = await api.post(kioskPath(id, '/regenerate-key'));
+  const deviceToken = res.data?.data?.deviceToken;
+  if (!deviceToken) throw new Error('Backend tidak mengembalikan kunci baru.');
+  return { deviceId: id, deviceToken: String(deviceToken) };
+}
+
+/** Perintah hanya sampai bila kiosk sedang tersambung; backend tidak menyimpannya untuk nanti. */
+export async function restartKioskLive(id: string): Promise<void> {
+  assertLive();
+  const res = await api.post(kioskPath(id, '/commands'), { command: 'REBOOT' });
+  if (!res.data?.data?.dispatched) throw new Error('Kiosk sedang tidak tersambung, jadi perintah restart tidak sampai.');
+}
+
+/** Hal yang perlu ditangani operator, berdasarkan laporan terakhir kiosk. */
+export function getKioskAlerts(kiosk: Kiosk): string[] {
+  const t = kiosk.health;
+  if (!t) return [];
+  const alerts: string[] = [];
+  if (typeof t.storage === 'number' && t.storage >= 85) alerts.push(`Penyimpanan ${t.storage}% terpakai`);
+  if (t.camera && !['GOOD', 'OK', 'ONLINE', 'CONNECTED'].includes(String(t.camera).toUpperCase())) alerts.push('Kamera bermasalah');
+  if (t.printsRemaining === 0) alerts.push('Kertas habis');
+  else if (typeof t.printsRemaining === 'number' && t.printsRemaining <= 10) alerts.push(`Sisa ${t.printsRemaining} cetak`);
+  else if (t.paperStatus && !['NORMAL', 'OK', 'GOOD', 'UNKNOWN'].includes(String(t.paperStatus).toUpperCase())) alerts.push('Cek kertas');
+  return alerts;
+}

@@ -16,7 +16,7 @@
  * 12. CSV Sanitization & Anti-Formula Injection (CWE-1236 protection across transactions & sessions)
  * 13. Data Source Mode Switching & Cache Isolation (Immediate state clear, event broadcast)
  * 14. Fail-Closed on 401/403/Network Error (No silent mock fallback enforcement across services)
- * 15. Legacy Features Preservation Audit (AI Content /ai-gen, Storyboard /storyboard, 9 Sidebar menus)
+ * 15. Legacy Features Preservation Audit (AI Content /ai-gen, Storyboard /storyboard, 8 Sidebar menus)
  * 16. Verification of Blockers & Production Realities (Unmounted routes, payment webhooks, physical hardware)
  */
 
@@ -117,8 +117,8 @@ async function runTests() {
     const menuMatches = sidebarFile.match(/id:\s*['"]([^'"]+)['"]/g) || [];
     const menuIds = menuMatches.map(m => m.replace(/id:\s*['"]/, '').replace(/['"]/, ''));
     testAssert(
-      menuIds.length === 9,
-      `Sidebar harus memiliki tepat 9 menu (terdeteksi: ${menuIds.length}: ${menuIds.join(', ')})`
+      menuIds.length === 8,
+      `Sidebar harus memiliki tepat 8 menu (terdeteksi: ${menuIds.length}: ${menuIds.join(', ')})`
     );
     testAssert(
       !menuIds.includes('transactions'),
@@ -628,7 +628,7 @@ async function runTests() {
 
     const appFile = fs.readFileSync(path.resolve(rootDir, 'src/App.tsx'), 'utf8');
     testAssert(appFile.includes('path="/ai-gen"'), 'Rute /ai-gen terpasang di App.tsx');
-    testAssert(appFile.includes('path="/storyboard"'), 'Rute /storyboard terpasang di App.tsx');
+    testAssert(appFile.includes('path="/storyboard"'), 'Rute /storyboard dialihkan di App.tsx');
 
     const aiFile = fs.readFileSync(path.resolve(rootDir, 'src/pages/AIGenerator.tsx'), 'utf8');
     testAssert(aiFile.includes('POSE_DATABASE'), 'AIGenerator memiliki POSE_DATABASE utuh');

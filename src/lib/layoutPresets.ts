@@ -284,6 +284,11 @@ export function buildFrameConfig(
     ? { ...(extraFields.slotBorder as Record<string, unknown>) }
     : {};
 
+  // Lubang foto milik gambar lama; gambar pengganti kembali ke lapisan belakang
+  if (frameType !== 'png' || toStoredAssetPath(overlayUrl) !== toStoredAssetPath(existingConfig?.overlayUrl || '')) {
+    delete extraFields.frameOnTop;
+  }
+
   // Hapus kunci yang dikelola langsung oleh editor dari extraFields agar nilai terbaru selalu menjadi prioritas
   delete extraFields.width;
   delete extraFields.height;

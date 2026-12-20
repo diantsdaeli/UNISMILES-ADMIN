@@ -16,9 +16,9 @@
  * 12. Unsupported backend filters detection & explicit banner
  * 13. No production mutation (ENABLE_BACKEND_MUTATIONS=false)
  * 14. No silent mock fallback enforcement
- * 15. Sidebar remains exactly 9 menus (no 10th menu added)
- * 16. AI Content remains available (/ai-gen)
- * 17. Storyboard remains available (/storyboard)
+ * 15. Sidebar remains exactly 8 menus (no 10th menu added)
+ * 16. AI Agent menggantikan AI Content di /ai-gen
+ * 17. /storyboard dialihkan ke Gallery Templates
  * 18. Regression of Modul 1–7 components
  */
 
@@ -518,8 +518,8 @@ async function runTests() {
     console.log('[PASS] No silent mock fallback enforcement verified');
   }
 
-  // --- SECTION 15: Sidebar Remains Exactly 9 Menus ---
-  console.log('--- SECTION 15: Sidebar Remains Exactly 9 Menus ---');
+  // --- SECTION 15: Sidebar Remains Exactly 8 Menus ---
+  console.log('--- SECTION 15: Sidebar Remains Exactly 8 Menus ---');
   {
     const sidebarFile = fs.readFileSync(
       path.resolve(rootDir, 'src/components/Sidebar.tsx'),
@@ -528,19 +528,19 @@ async function runTests() {
     const menuMatches = sidebarFile.match(/id:\s*['"]([^'"]+)['"]/g) || [];
     const menuIds = menuMatches.map(m => m.replace(/id:\s*['"]/, '').replace(/['"]/, ''));
     testAssert(
-      menuIds.length === 9,
-      `Sidebar harus memiliki tepat 9 menu (terdeteksi: ${menuIds.length} menu: ${menuIds.join(', ')})`
+      menuIds.length === 8,
+      `Sidebar harus memiliki tepat 8 menu (terdeteksi: ${menuIds.length} menu: ${menuIds.join(', ')})`
     );
     testAssert(
       !menuIds.includes('filters'),
-      'Photo Filters TIDAK boleh menjadi menu sidebar ke-10 yang berdiri sendiri'
+      'Photo Filters TIDAK boleh menjadi menu sidebar ke-9 yang berdiri sendiri'
     );
     testAssert(
       menuIds.includes('templates'),
       'Menu Gallery Templates harus tetap ada'
     );
 
-    console.log('[PASS] Sidebar exactly 9 menus verified');
+    console.log('[PASS] Sidebar exactly 8 menus verified');
   }
 
   // --- SECTION 16: AI Content Remains Available ---
@@ -555,30 +555,30 @@ async function runTests() {
       'Rute /ai-gen harus tetap tersedia di App.tsx'
     );
     testAssert(
-      appFile.includes('AIGenerator'),
-      'Komponen AIGenerator diimpor dan dipasang di App.tsx'
+      appFile.includes('<AIAgent />'),
+      'Halaman AI Agent menempati rute /ai-gen'
     );
 
     console.log('[PASS] AI Content availability verified');
   }
 
-  // --- SECTION 17: Storyboard Remains Available ---
-  console.log('--- SECTION 17: Storyboard Remains Available ---');
+  // --- SECTION 17: Storyboard Dialihkan ke Gallery Templates ---
+  console.log('--- SECTION 17: Storyboard Dialihkan ke Gallery Templates ---');
   {
     const appFile = fs.readFileSync(
       path.resolve(rootDir, 'src/App.tsx'),
       'utf8'
     );
     testAssert(
-      appFile.includes('path="/storyboard"'),
-      'Rute /storyboard harus tetap tersedia di App.tsx'
+      appFile.includes('path="/storyboard" element={<Navigate to="/templates" replace />}'),
+      'Tautan lama /storyboard harus dialihkan ke /templates'
     );
     testAssert(
-      appFile.includes('Storyboard'),
-      'Komponen Storyboard diimpor dan dipasang di App.tsx'
+      !appFile.includes("./pages/Storyboard"),
+      'Halaman Storyboard tidak lagi ikut dibangun'
     );
 
-    console.log('[PASS] Storyboard availability verified');
+    console.log('[PASS] Storyboard redirect verified');
   }
 
   // --- SECTION 18: Regression of Modul 1–7 ---

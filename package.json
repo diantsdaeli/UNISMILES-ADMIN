@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
+    "dev:hosting": "VITE_API_BASE_URL=https://backend-photobooth.uniinside.net/api/v1 VITE_PUBLIC_BASE_URL=https://backend-photobooth.uniinside.net tsx server.ts",
     "build": "vite build",
+    "build:hosting": "VITE_API_BASE_URL=https://backend-photobooth.uniinside.net/api/v1 VITE_PUBLIC_BASE_URL=https://backend-photobooth.uniinside.net vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
@@ -25,7 +27,10 @@
     "test:stage7b": "tsx tests/stage7_user_management.test.ts",
     "test:stage8b": "tsx tests/stage8b_dashboard_filters.test.ts",
     "test:stage8c": "tsx tests/stage8c_integration_hardening.test.ts",
-    "test": "tsx tests/stage2_fixes.test.ts && tsx tests/stage3b_safeguard.test.ts && tsx tests/stage3c_isolated_integration.test.ts && tsx tests/stage3d_asset_integration.test.ts && tsx tests/stage3e_e2e_compatibility.test.ts && tsx tests/stage3e_revisions.test.ts && tsx tests/stage3g_safe_staging.test.ts && tsx tests/stage4_printer_ui.test.ts && tsx tests/stage4c_printer_simulation.test.ts && tsx tests/stage5_kiosk_management.test.ts && tsx tests/stage5c_kiosk_contract.test.ts && tsx tests/stage6_session_management.test.ts && tsx tests/stage7_payment_transactions.test.ts && tsx tests/stage7_user_management.test.ts && tsx tests/stage8b_dashboard_filters.test.ts && tsx tests/stage8c_integration_hardening.test.ts"
+    "test:stage9": "tsx tests/stage9_gallery_live.test.ts",
+    "test:stage10": "tsx tests/stage10_photobooth_collection.test.ts",
+    "test:stage11": "tsx tests/stage11_operations_live.test.ts",
+    "test": "tsx tests/stage2_fixes.test.ts && tsx tests/stage3b_safeguard.test.ts && tsx tests/stage3c_isolated_integration.test.ts && tsx tests/stage3d_asset_integration.test.ts && tsx tests/stage3e_e2e_compatibility.test.ts && tsx tests/stage3e_revisions.test.ts && tsx tests/stage3g_safe_staging.test.ts && tsx tests/stage4_printer_ui.test.ts && tsx tests/stage4c_printer_simulation.test.ts && tsx tests/stage5_kiosk_management.test.ts && tsx tests/stage5c_kiosk_contract.test.ts && tsx tests/stage6_session_management.test.ts && tsx tests/stage7_payment_transactions.test.ts && tsx tests/stage7_user_management.test.ts && tsx tests/stage8b_dashboard_filters.test.ts && tsx tests/stage8c_integration_hardening.test.ts && tsx tests/stage9_gallery_live.test.ts && tsx tests/stage10_photobooth_collection.test.ts && tsx tests/stage11_operations_live.test.ts && tsx tests/stage12_template_collection.test.ts"
   },
 
   "dependencies": {

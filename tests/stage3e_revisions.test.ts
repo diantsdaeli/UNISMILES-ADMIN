@@ -3,7 +3,7 @@
  *
  * Menguji:
  * STICKER:
- * 1. Semua 25 default sticker image source valid (SVG data URI, XML syntax, viewBox, category).
+ * 1. Semua 36 default sticker image source valid (SVG data URI, XML syntax, viewBox, category).
  * 2. URL normalizer (resolvePublicUrl, toStoredAssetPath) tidak merusak data: dan blob: URI.
  * 3. Validasi magic-byte PNG (89 50 4E 47 0D 0A 1A 0A), penolakan berkas JPEG/WebP/palsu.
  * 4. Deteksi transparansi PNG (alpha channel parsing).
@@ -114,23 +114,19 @@ async function runStage3eRevisionsTests() {
   console.log('================================================================\n');
 
   // ───────────────────────────────────────────────────────────────────────────
-  // BAGIAN A: AUDIT & PENGUJIAN 25 DEFAULT SCRAPBOOK STICKERS
+  // BAGIAN A: AUDIT & PENGUJIAN 36 DEFAULT SCRAPBOOK STICKERS
   // ───────────────────────────────────────────────────────────────────────────
-  console.log('--- SECTION A: 25 Default Scrapbook Stickers Audit ---');
+  console.log('--- SECTION A: 36 Default Scrapbook Stickers Audit ---');
 
-  assert(STICKER_DEFINITIONS.length === 25, 'A.1 Exactly 25 default sticker definitions exist');
+  assert(STICKER_DEFINITIONS.length === 36, 'A.1 Exactly 36 default sticker definitions exist');
 
   const defaultAssets = getDefaultScrapbookAssets();
-  assert(defaultAssets.length === 25, 'A.2 getDefaultScrapbookAssets returns 25 items');
+  assert(defaultAssets.length === 36, 'A.2 getDefaultScrapbookAssets returns 36 items');
 
   const requiredCategories = [
-    'Animals',
-    'Ribbons',
-    'Love & Flowers',
-    'Fruits',
-    'Birthday',
-    'Stars & Magic',
-    'Vintage & Deco',
+    'Skena',
+    'Cute',
+    'Korea',
   ];
 
   const presentCategories = new Set(STICKER_DEFINITIONS.map(s => s.category));
@@ -432,11 +428,11 @@ async function runStage3eRevisionsTests() {
     savedSticker.url.slice(0, 30)
   );
 
-  // Periksa fetchCombinedAssets menyertakan stiker custom dan 25 default
+  // Periksa fetchCombinedAssets menyertakan stiker custom dan 36 default
   const combinedAssets = await fetchCombinedAssets('all', { includeDefaults: true });
   assert(
-    combinedAssets.length === 26,
-    `E.6 Combined assets contains 25 defaults + 1 custom sticker (got ${combinedAssets.length})`
+    combinedAssets.length === 37,
+    `E.6 Combined assets contains 36 defaults + 1 custom sticker (got ${combinedAssets.length})`
   );
 
   const foundCustom = combinedAssets.find(a => a.name === 'Bunga Matahari Custom');

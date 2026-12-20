@@ -16,7 +16,7 @@ export const LayoutTabIcon: React.FC<{ preset: LayoutPreset; active: boolean }> 
         <div
           key={i}
           className={`rounded-[1px] transition-colors ${
-            active ? 'bg-[#10172A]/70' : 'bg-current opacity-40'
+            active ? 'bg-well' : 'bg-current opacity-40'
           }`}
         />
       ))}

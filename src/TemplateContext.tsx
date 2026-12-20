@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
 import { toast } from 'sonner';
 import { Template, fetchTemplates } from './lib/templates';
+import { useAuth } from './components/AuthProvider';
 
 export type { Template } from './lib/templates';
 
@@ -17,6 +18,7 @@ interface TemplateContextType {
 const TemplateContext = createContext<TemplateContextType | undefined>(undefined);
 
 export const TemplateProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  const { isAuthenticated } = useAuth();
   const [templates, setTemplates] = useState<Template[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -45,10 +47,10 @@ export const TemplateProvider: React.FC<{ children: ReactNode }> = ({ children }
     }
   }, []);
 
-  // Fetch Templates on mount
+  // Muat saat halaman dibuka dan setiap kali status login berubah
   useEffect(() => {
     loadTemplates();
-  }, [loadTemplates]);
+  }, [loadTemplates, isAuthenticated]);
 
   /**
    * Menambahkan template baru ke state lokal TemplateContext tanpa refresh.

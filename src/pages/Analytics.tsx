@@ -1,40 +1,20 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { 
-  BarChart3, 
-  TrendingUp, 
-  Users, 
-  Calendar, 
-  Download, 
-  Loader2, 
-  DollarSign,
-  Receipt,
-  Store,
-  Clock,
-  XCircle,
-  CheckCircle2,
+import {
   AlertCircle,
-  Search,
-  Filter,
-  Eye,
-  X,
+  ArrowDownRight,
+  ArrowUpRight,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  ShieldAlert,
-  Lock,
-  RefreshCw
+  Clock,
+  Download,
+  Loader2,
+  RefreshCw,
+  Search,
+  X,
+  XCircle,
 } from 'lucide-react';
-import { 
-  BarChart, 
-  Bar, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip, 
-  ResponsiveContainer, 
-  LineChart, 
-  Line 
-} from 'recharts';
-import { motion, AnimatePresence } from 'motion/react';
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { toast } from 'sonner';
 import { cn } from '../lib/utils';
 import { useAuth } from '../components/AuthProvider';
@@ -48,23 +28,81 @@ import {
   filterTransactionsByRole, 
   generateTransactionCSV 
 } from '../lib/paymentService';
-import { DataSourceMode, getDataSourceMode, setDataSourceMode as setConfigMode } from '../lib/dataSourceConfig';
+import { DeviceInsights } from '../components/DeviceInsights';
+import { isWithinPeriod, periodStart, previousRange, summarizeOperations } from '../lib/analyticsService';
+import type { SessionItem } from '../lib/sessionService';
+import { isTemplateLiveMode } from '../lib/templates';
+import { DataSourceMode, getOperationalDataSourceMode, setDataSourceMode as setConfigMode } from '../lib/dataSourceConfig';
+
+const rupiah = (value: number) => `Rp ${Math.round(value || 0).toLocaleString('id-ID')}`;
+const shortRupiah = (value: number) => (value >= 1_000_000 ? `${(value / 1_000_000).toLocaleString('id-ID', { maximumFractionDigits: 1 })} jt` : `${Math.round(value / 1000)} rb`);
+const percent = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : 0);
+const dayLabel = (key: string) => new Date(`${key}T00:00:00`).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
+
+const PERIODS = [['today', 'Hari ini'], ['week', '7 hari'], ['month', 'Bulan ini'], ['all', 'Semua']] as const;
+const COMPARED_TO = { today: 'kemarin', week: '7 hari sebelumnya', month: 'bulan lalu', all: '' };
+
+const cardClass = 'rounded-3xl border border-line bg-card';
+const fieldClass = 'bg-well border border-line rounded-xl px-3.5 py-2.5 text-sm text-foreground outline-none focus:border-primary/60 placeholder:text-muted';
+const axisProps = { stroke: 'var(--color-muted)', fontSize: 12, tickLine: false, axisLine: false } as const;
+
+// Selesai berfoto belum tentu lunas: hanya status bayar eksplisit yang dihitung pendapatan.
+const isPaidSession = (s: SessionItem) => {
+  const rawPS = (s as any).payment_status ? String((s as any).payment_status).toLowerCase() : undefined;
+  return rawPS === 'paid' || rawPS === 'success';
+};
+
+const saveCsv = (content: string, name: string) => {
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8;' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${name}-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+};
+
+const Panel: React.FC<{ title: string; note?: string; className?: string; children: React.ReactNode }> = ({ title, note, className, children }) => (
+  <section className={cn(cardClass, 'p-6', className)}>
+    <h3 className="font-bold text-foreground">{title}</h3>
+    {note && <p className="text-sm text-muted mt-0.5">{note}</p>}
+    <div className="mt-5">{children}</div>
+  </section>
+);
+
+const ChartTip: React.FC<any> = ({ active, payload, label, format }) => active && payload?.length ? (
+  <div className="rounded-xl border border-line bg-well px-3 py-2 text-sm shadow-soft">
+    <p className="text-muted">{label}</p>
+    <p className="font-bold text-foreground">{format(payload[0].payload)}</p>
+  </div>
+) : null;
+
+const Delta: React.FC<{ now: number; before: number | null; unit?: '%' | 'poin'; label: string }> = ({ now, before, unit = '%', label }) => {
+  if (before === null || (unit === '%' && before === 0)) return <span className="text-muted">{before === null ? 'Sepanjang waktu' : `Belum ada data ${label}`}</span>;
+  const change = unit === 'poin' ? now - before : Math.round(((now - before) / before) * 100);
+  if (change === 0) return <span className="text-muted">Sama dengan {label}</span>;
+  const Icon = change > 0 ? ArrowUpRight : ArrowDownRight;
+  return (
+    <span className="text-muted">
+      <span className={cn('inline-flex items-center font-semibold', change > 0 ? 'text-emerald-700' : 'text-red-700')}><Icon className="w-4 h-4" />{Math.abs(change)}{unit === '%' ? '%' : ' poin'}</span> dari {label}
+    </span>
+  );
+};
 
 export const Analytics: React.FC = () => {
   const { user, isSuperAdmin } = useAuth();
-  const { sessions, loading: sessionLoading } = useSession();
+  const { sessions, loading: sessionLoading, refreshSessions } = useSession();
   const { kiosks } = useKiosk();
 
   // Active Tab
   const [activeTab, setActiveTab] = useState<'overview' | 'financial'>('overview');
-  const [periodFilter, setPeriodFilter] = useState<'all' | 'today' | 'month'>('all');
+  const [periodFilter, setPeriodFilter] = useState<'all' | 'today' | 'week' | 'month'>('month');
 
   // Transactions State for Financial Intelligence
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
   const [loadingTx, setLoadingTx] = useState<boolean>(true);
   const [txError, setTxError] = useState<string | null>(null);
   const [isSimulated, setIsSimulated] = useState<boolean>(true);
-  const [dataSourceMode, setDataSourceModeState] = useState<DataSourceMode>(getDataSourceMode());
+  const [dataSourceMode, setDataSourceModeState] = useState<DataSourceMode>(getOperationalDataSourceMode());
 
   // Financial Filters & Pagination
   const [txSearch, setTxSearch] = useState<string>('');
@@ -78,7 +116,7 @@ export const Analytics: React.FC = () => {
 
   // Load Transactions with explicit mode
   const loadTransactions = async (modeOverride?: DataSourceMode) => {
-    const activeMode = modeOverride || getDataSourceMode();
+    const activeMode = modeOverride || getOperationalDataSourceMode();
     const requestId = ++activeRequestIdRef.current;
 
     setLoadingTx(true);
@@ -136,87 +174,36 @@ export const Analytics: React.FC = () => {
     loadTransactions();
   }, []);
 
-  // Filter sessions by Period
-  const periodFilteredSessions = useMemo(() => {
-    if (periodFilter === 'all') return sessions;
+  const kioskSessions = useMemo(
+    () => (kioskFilter === 'all' ? sessions : sessions.filter(s => s.kiosk_id === kioskFilter)),
+    [sessions, kioskFilter]
+  );
+  const summary = useMemo(() => {
+    const current = kioskSessions.filter(s => isWithinPeriod(s.timestamp, periodFilter));
+    const start = periodStart(periodFilter);
+    return summarizeOperations(current, isPaidSession, start ? { start, end: new Date() } : undefined);
+  }, [kioskSessions, periodFilter]);
+  const previous = useMemo(() => {
+    const range = previousRange(periodFilter);
+    if (!range) return null;
+    const [start, end] = range;
+    return summarizeOperations(kioskSessions.filter(s => {
+      const date = new Date(s.timestamp);
+      return date >= start && date <= end;
+    }), isPaidSession);
+  }, [kioskSessions, periodFilter]);
 
-    const now = new Date();
-    const todayStr = now.toDateString();
-    const currentMonth = now.getMonth();
-    const currentYear = now.getFullYear();
-
-    return sessions.filter(s => {
-      let d: Date;
-      if (s.timestamp && typeof (s.timestamp as any).toDate === 'function') {
-        d = (s.timestamp as any).toDate();
-      } else if (s.timestamp) {
-        d = new Date(s.timestamp);
-      } else {
-        d = new Date();
-      }
-      if (isNaN(d.getTime())) return false;
-
-      if (periodFilter === 'today') {
-        return d.toDateString() === todayStr;
-      }
-      if (periodFilter === 'month') {
-        return d.getMonth() === currentMonth && d.getFullYear() === currentYear;
-      }
-      return true;
-    });
-  }, [sessions, periodFilter]);
-
-  // Aggregations for Operational Overview
-  const hourlyData = Array.from({ length: 24 }, (_, i) => ({
-    time: `${i.toString().padStart(2, '0')}:00`,
-    sessions: 0
-  }));
-
-  const dailyRevenue: Record<string, number> = {};
-  const templateUsage: Record<string, number> = {};
-
-  let totalGross = 0;
-  let paidRevenue = 0;
-  let successfulSessions = 0;
-
-  periodFilteredSessions.forEach(s => {
-    let date: Date;
-    if (s.timestamp && typeof (s.timestamp as any).toDate === 'function') {
-      date = (s.timestamp as any).toDate();
-    } else if (s.timestamp) {
-      date = new Date(s.timestamp);
-    } else {
-      date = new Date();
-    }
-    
-    if (isNaN(date.getTime())) date = new Date();
-    
-    const hour = date.getHours();
-    hourlyData[hour].sessions += 1;
-
-    const amount = Math.round(s.amount || 0);
-    totalGross += amount;
-
-    // Critical: Do NOT assume session Success/completed means verified paid.
-    // Use actual payment_status if available. If none, do not treat as verified paid revenue.
-    const rawPS = (s as any).payment_status ? String((s as any).payment_status).toLowerCase() : undefined;
-    const isPaymentVerified = rawPS === 'paid' || rawPS === 'success';
-
-    if (isPaymentVerified) {
-      paidRevenue += amount;
-      successfulSessions += 1;
-      const dateKey = date.toLocaleDateString('id-ID');
-      dailyRevenue[dateKey] = (dailyRevenue[dateKey] || 0) + amount;
-    }
-
-    const templateId = s.template || 'Default';
-    templateUsage[templateId] = (templateUsage[templateId] || 0) + 1;
-  });
-
-  const revenueChartData = Object.entries(dailyRevenue).map(([name, value]) => ({ name, value }));
-  const templateRanking = Object.entries(templateUsage)
-    .map(([name, usage]) => ({ name, usage }))
-    .sort((a, b) => b.usage - a.usage);
+  const average = (s: typeof summary) => (s.paid ? Math.round(s.revenue / s.paid) : 0);
+  const comparedTo = COMPARED_TO[periodFilter];
+  // Satu hari tidak membentuk tren, jadi "Hari ini" digambar per jam.
+  const revenueTrend = periodFilter === 'today' ? summary.byHour : summary.byDay.map(day => ({ ...day, name: dayLabel(day.name) }));
+  const busiest = summary.byHour.reduce((best, row) => (row.sessions > best.sessions ? row : best), summary.byHour[0]);
+  const funnel = [
+    { label: 'Sesi dimulai', value: summary.total },
+    { label: 'Pembayaran lunas', value: summary.paid },
+    { label: 'Sudah berfoto', value: summary.photographed },
+    { label: 'Selesai', value: summary.completed },
+  ];
 
   // Financial RBAC & Filtered Transactions
   const rbacTransactions = useMemo(() => {
@@ -225,6 +212,7 @@ export const Analytics: React.FC = () => {
 
   const filteredTransactions = useMemo(() => {
     return rbacTransactions.filter(t => {
+      if (!isWithinPeriod(t.created_at, periodFilter)) return false;
       const q = txSearch.toLowerCase().trim();
       const matchSearch = !q || 
         t.transaction_code.toLowerCase().includes(q) ||
@@ -238,7 +226,7 @@ export const Analytics: React.FC = () => {
 
       return matchSearch && matchStatus && matchMethod && matchKiosk;
     });
-  }, [rbacTransactions, txSearch, statusFilter, methodFilter, kioskFilter]);
+  }, [rbacTransactions, periodFilter, txSearch, statusFilter, methodFilter, kioskFilter]);
 
   // Financial Summary
   const financialSummary: FinancialSummary = useMemo(() => {
@@ -254,7 +242,20 @@ export const Analytics: React.FC = () => {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [txSearch, statusFilter, methodFilter, kioskFilter, pageSize]);
+  }, [periodFilter, txSearch, statusFilter, methodFilter, kioskFilter, pageSize]);
+
+  const methods = useMemo(() => [...new Set(rbacTransactions.map(t => t.payment_method))].filter(Boolean).sort(), [rbacTransactions]);
+
+  const refreshAll = () => {
+    refreshSessions();
+    loadTransactions();
+  };
+
+  const exportOverview = () => {
+    const rows = summary.byDay.map(day => [day.name, day.sessions, day.revenue].join(','));
+    saveCsv(['Tanggal,Sesi,Pendapatan lunas (IDR)', ...rows].join('\r\n'), 'unismiles-ringkasan-harian');
+    toast.success(`${rows.length} hari diekspor.`);
+  };
 
   // CSV Export
   const handleExportCSV = () => {
@@ -262,69 +263,22 @@ export const Analytics: React.FC = () => {
       toast.error('Tidak ada data transaksi untuk diekspor.');
       return;
     }
-    try {
-      const csv = generateTransactionCSV(filteredTransactions);
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      const link = document.createElement('a');
-      const url = URL.createObjectURL(blob);
-      link.setAttribute('href', url);
-      link.setAttribute('download', `unismiles_financial_report_${new Date().toISOString().split('T')[0]}.csv`);
-      link.style.visibility = 'hidden';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      toast.success(`Berhasil mengekspor ${filteredTransactions.length} rekaman transaksi.`);
-    } catch (err: any) {
-      console.error('Export CSV error:', err);
-      toast.error('Gagal mengekspor file CSV.');
-    }
+    saveCsv(generateTransactionCSV(filteredTransactions), 'unismiles-transaksi');
+    toast.success(`${filteredTransactions.length} transaksi diekspor.`);
   };
 
   const renderStatusBadge = (status: string) => {
-    switch (status) {
-      case 'paid':
-      case 'success':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-            <CheckCircle2 className="w-3 h-3" /> Paid
-          </span>
-        );
-      case 'pending':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-amber-500/10 text-amber-400 border border-amber-500/20">
-            <Clock className="w-3 h-3" /> Pending
-          </span>
-        );
-      case 'failed':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-red-500/10 text-red-400 border border-red-500/20">
-            <XCircle className="w-3 h-3" /> Failed
-          </span>
-        );
-      case 'expired':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-slate-500/10 text-slate-400 border border-slate-500/20">
-            <AlertCircle className="w-3 h-3" /> Expired
-          </span>
-        );
-      case 'unknown':
-      case 'unverified':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-slate-500/10 text-slate-400 border border-slate-500/20">
-            <AlertCircle className="w-3 h-3 text-slate-400" /> Unverified
-          </span>
-        );
-      default:
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-white/5 text-muted border border-white/10">
-            {status}
-          </span>
-        );
-    }
+    const [label, tone, Icon] = ({
+      paid: ['Lunas', 'bg-emerald-500/15 text-emerald-700', CheckCircle2],
+      success: ['Lunas', 'bg-emerald-500/15 text-emerald-700', CheckCircle2],
+      pending: ['Menunggu', 'bg-amber-500/15 text-amber-800', Clock],
+      failed: ['Ditolak', 'bg-red-500/15 text-red-700', XCircle],
+      expired: ['Kedaluwarsa', 'bg-baby/60 text-foreground', AlertCircle],
+    } as Record<string, [string, string, React.ElementType]>)[status] ?? ['Belum diketahui', 'bg-baby/60 text-foreground', AlertCircle];
+    return <span className={cn('inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap', tone)}><Icon className="w-3.5 h-3.5" /> {label}</span>;
   };
 
-  if (sessionLoading) {
+  if (sessionLoading && sessions.length === 0) {
     return (
       <div className="h-full flex items-center justify-center py-24">
         <Loader2 className="w-10 h-10 text-primary animate-spin" />
@@ -333,732 +287,305 @@ export const Analytics: React.FC = () => {
   }
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-500 pb-16">
-      {/* Simulation / Data Source Mode Banner */}
-      <div className={cn(
-        "p-4 rounded-2xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-all shadow-lg",
-        isSimulated ? "bg-amber-500/10 border-amber-500/20" : "bg-blue-500/10 border-blue-500/20"
-      )}>
-        <div className="flex items-center gap-3">
-          <div className={cn("p-2 rounded-xl", isSimulated ? "bg-amber-500/20 text-amber-400" : "bg-blue-500/20 text-blue-400")}>
-            <ShieldAlert className="w-5 h-5" />
-          </div>
-          <div>
-            <p className={cn("text-xs font-black uppercase tracking-wider", isSimulated ? "text-amber-300" : "text-blue-300")}>
-              {isSimulated ? "SAFE SIMULATION ACTIVE — Fixture Finansial Terisolasi" : "AUTHORIZED READ-ONLY ACTIVE — Live Backend Transactions"}
-            </p>
-            <p className="text-[11px] text-foreground/80 font-medium">
-              {isSimulated
-                ? "Sistem beroperasi dalam mode simulasi terisolasi: transaksi mutasi diblokir fail-closed. Nilai nominal hanya mencatat transaksi terverifikasi."
-                : "Sistem membaca rekaman sesi & status transaksi riil langsung dari backend gateway (GET /admin/sessions) dengan otorisasi JWT."}
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-          <span className="text-[10px] font-black uppercase text-muted tracking-wider">Sumber Data:</span>
-          <select
-            value={dataSourceMode}
-            onChange={(e) => handleModeChange(e.target.value as DataSourceMode)}
-            className="bg-black/40 border border-white/10 rounded-xl px-3 py-1.5 text-xs text-foreground font-bold outline-none cursor-pointer hover:border-white/20 transition-all"
-          >
-            <option value="SAFE_SIMULATION">Safe Simulation (Sintetis)</option>
-            <option value="AUTHORIZED_READ_ONLY">Authorized Read-Only (Live GET)</option>
-          </select>
-        </div>
-      </div>
-
-      {/* Backend Error Banner */}
-      {txError && (
-        <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/30 flex items-center justify-between gap-3 text-xs text-red-400 shadow-lg">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-5 h-5 shrink-0" />
-            <span>{txError}</span>
-          </div>
-          <button
-            onClick={() => loadTransactions(dataSourceMode)}
-            className="px-3 py-1 bg-red-500/20 hover:bg-red-500/30 text-red-300 rounded-lg font-bold transition-colors cursor-pointer shrink-0"
-          >
-            Coba Lagi
-          </button>
-        </div>
-      )}
-
-      {/* Header & View Switcher */}
-      <header className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-white/5 pb-6">
+    <div className="space-y-6 animate-in fade-in duration-500 pb-16">
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-4xl md:text-5xl font-black tracking-tighter uppercase leading-[0.8] mb-2 text-foreground">
-            Analytics & Reports
-          </h1>
-          <p className="text-muted text-[10px] font-black uppercase tracking-[0.3em] opacity-60">
-            Deep dive into operational intelligence and financial transaction metrics
-          </p>
+          <h1 className="text-4xl leading-tight text-primary">Analytics</h1>
+          <p className="text-muted mt-1 font-medium">Pemakaian kiosk, pendapatan, gestur, dan hasil cetak.</p>
         </div>
-
-        {/* Tab & Period Controls */}
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Period Filter */}
-          <div className="flex items-center bg-white/5 border border-white/10 rounded-xl p-1 text-xs">
-            <button
-              onClick={() => setPeriodFilter('all')}
-              className={cn(
-                "px-3 py-1.5 rounded-lg font-bold transition-all cursor-pointer",
-                periodFilter === 'all' ? "bg-primary text-[#10172A]" : "text-muted hover:text-white"
-              )}
-            >
-              Semua
-            </button>
-            <button
-              onClick={() => setPeriodFilter('today')}
-              className={cn(
-                "px-3 py-1.5 rounded-lg font-bold transition-all cursor-pointer",
-                periodFilter === 'today' ? "bg-primary text-[#10172A]" : "text-muted hover:text-white"
-              )}
-            >
-              Hari Ini
-            </button>
-            <button
-              onClick={() => setPeriodFilter('month')}
-              className={cn(
-                "px-3 py-1.5 rounded-lg font-bold transition-all cursor-pointer",
-                periodFilter === 'month' ? "bg-primary text-[#10172A]" : "text-muted hover:text-white"
-              )}
-            >
-              Bulan Ini
-            </button>
-          </div>
-
-          {/* Tab Switcher */}
-          <div className="flex items-center bg-black/30 border border-white/10 rounded-xl p-1 text-xs">
-            <button
-              onClick={() => setActiveTab('overview')}
-              className={cn(
-                "px-4 py-1.5 rounded-lg font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2",
-                activeTab === 'overview' 
-                  ? "bg-primary text-[#10172A] shadow-[0_0_15px_rgba(255,184,0,0.3)]" 
-                  : "text-muted hover:text-white"
-              )}
-            >
-              <BarChart3 className="w-3.5 h-3.5" /> Ringkasan Operasional
-            </button>
-            <button
-              onClick={() => setActiveTab('financial')}
-              className={cn(
-                "px-4 py-1.5 rounded-lg font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2",
-                activeTab === 'financial' 
-                  ? "bg-primary text-[#10172A] shadow-[0_0_15px_rgba(255,184,0,0.3)]" 
-                  : "text-muted hover:text-white"
-              )}
-            >
-              <DollarSign className="w-3.5 h-3.5" /> Financial Intelligence
-            </button>
-          </div>
+        <div className="flex gap-2">
+          <button onClick={refreshAll} disabled={loadingTx || sessionLoading} title="Muat ulang" aria-label="Muat ulang" className="p-2.5 rounded-xl border border-line text-muted hover:text-foreground hover:bg-baby/50 cursor-pointer disabled:opacity-50">
+            <RefreshCw className={cn('w-5 h-5', (loadingTx || sessionLoading) && 'animate-spin')} />
+          </button>
+          <button
+            onClick={activeTab === 'overview' ? exportOverview : handleExportCSV}
+            disabled={activeTab === 'overview' ? summary.total === 0 : filteredTransactions.length === 0}
+            className="px-4 py-2.5 rounded-xl bg-primary text-primary-foreground text-sm font-bold flex items-center gap-2 hover:brightness-110 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <Download className="w-4 h-4" /> Ekspor CSV
+          </button>
         </div>
       </header>
 
-      {/* TAB 1: OPERATIONAL OVERVIEW */}
-      {activeTab === 'overview' && (
-        <div className="space-y-8 animate-in fade-in duration-300">
-          {/* Summary Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            {[
-              { label: 'Total Sesi', value: `${successfulSessions}/${periodFilteredSessions.length}`, sub: `${periodFilteredSessions.length} sesi tercatat`, icon: TrendingUp, trend: 'Live', neonClass: 'neon-border' },
-              { label: 'Paid Revenue', value: `Rp ${paidRevenue.toLocaleString('id-ID')}`, sub: 'Pembayaran sah terverifikasi', icon: DollarSign, trend: 'Verified', neonClass: 'neon-border-peach' },
-              { label: 'Gross Sales Potential', value: `Rp ${totalGross.toLocaleString('id-ID')}`, sub: 'Nilai seluruh sesi terdaftar', icon: Users, trend: 'Gross', neonClass: 'neon-border' },
-              { label: 'Rata-Rata / Sesi Sukses', value: `Rp ${successfulSessions ? Math.round(paidRevenue / successfulSessions).toLocaleString('id-ID') : 0}`, sub: 'Efisiensi pendapatan', icon: BarChart3, trend: 'Live', neonClass: 'neon-border-butter' },
-            ].map((stat, i) => (
-              <motion.div 
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: i * 0.1 }}
-                key={stat.label} 
-                className={cn("glass-panel p-6 group transition-all duration-500", stat.neonClass)}
-              >
-                <div className="flex justify-between items-center">
-                  <div className="p-3 bg-white/5 rounded-xl group-hover:bg-primary/10 transition-colors">
-                    <stat.icon className="w-6 h-6 text-primary neon-text-glow" />
-                  </div>
-                  <span className="text-[10px] font-extrabold px-2 py-1 bg-primary/10 text-primary rounded-full tracking-widest shadow-[0_0_5px_rgba(255,184,0,0.2)]">
-                    {stat.trend}
-                  </span>
-                </div>
-                <div className="mt-4">
-                  <h3 className="text-muted text-xs font-bold uppercase tracking-widest">{stat.label}</h3>
-                  <p className="text-2xl font-extrabold mt-1 tracking-tight text-foreground">{stat.value}</p>
-                  <p className="text-[10px] text-muted font-bold mt-1">{stat.sub}</p>
-                </div>
-              </motion.div>
-            ))}
-          </div>
-
-          {/* Charts Grid */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Peak Hours Heatmap */}
-            <div className="glass-panel p-6 neon-border border-primary/20">
-              <h3 className="text-base font-bold tracking-tight mb-6 text-foreground flex items-center gap-2">
-                <BarChart3 className="w-5 h-5 text-primary neon-text-glow" /> Distribusi Sesi Per Jam
-              </h3>
-              <div className="h-[280px] w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={hourlyData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#ffffff10" vertical={false} />
-                    <XAxis 
-                      dataKey="time" 
-                      stroke="#ffffff40" 
-                      fontSize={10} 
-                      tickLine={false} 
-                      axisLine={false}
-                      tick={{ fontWeight: 700 }}
-                    />
-                    <YAxis 
-                      stroke="#ffffff40" 
-                      fontSize={10} 
-                      tickLine={false} 
-                      axisLine={false}
-                      tick={{ fontWeight: 700 }}
-                    />
-                    <Tooltip 
-                      cursor={{ fill: 'rgba(255,140,102,0.05)' }}
-                      contentStyle={{ 
-                        backgroundColor: '#0B0F19', 
-                        border: '2px solid rgba(255,184,0,0.4)', 
-                        borderRadius: '16px',
-                        boxShadow: '0 10px 30px rgba(0,0,0,0.5)',
-                        padding: '12px'
-                      }}
-                      labelStyle={{ color: '#ffffff', fontWeight: 800, textTransform: 'uppercase', fontSize: '11px' }}
-                      itemStyle={{ color: '#FFB800', fontWeight: 900, fontSize: '14px' }}
-                      formatter={(value: any) => [`${value} Sesi`, 'Waktu Sibuk']}
-                    />
-                    <Bar 
-                      dataKey="sessions" 
-                      fill="#FFB800" 
-                      radius={[4, 4, 0, 0]} 
-                      className="drop-shadow-[0_0_8px_rgba(255,184,0,0.4)]"
-                    />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            {/* Daily Revenue Trend */}
-            <div className="glass-panel p-6 neon-border-peach border-secondary/20">
-              <h3 className="text-base font-bold tracking-tight mb-6 text-foreground flex items-center gap-2">
-                <TrendingUp className="w-5 h-5 text-secondary neon-text-glow" /> Tren Pendapatan Harian (Paid Only)
-              </h3>
-              <div className="h-[280px] w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={revenueChartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#ffffff10" vertical={false} />
-                    <XAxis 
-                      dataKey="name" 
-                      stroke="#ffffff40" 
-                      fontSize={10} 
-                      tickLine={false} 
-                      axisLine={false}
-                      tick={{ fontWeight: 700 }}
-                    />
-                    <YAxis 
-                      stroke="#ffffff40" 
-                      fontSize={10} 
-                      tickLine={false} 
-                      axisLine={false}
-                      tick={{ fontWeight: 700 }}
-                    />
-                    <Tooltip 
-                      contentStyle={{ 
-                        backgroundColor: '#0B0F19', 
-                        border: '2px solid rgba(255,107,0,0.4)', 
-                        borderRadius: '16px',
-                        boxShadow: '0 10px 30px rgba(0,0,0,0.5)',
-                        padding: '12px'
-                      }}
-                      labelStyle={{ color: '#ffffff', fontWeight: 800, textTransform: 'uppercase', fontSize: '11px' }}
-                      itemStyle={{ color: '#FF6B00', fontWeight: 900, fontSize: '14px' }}
-                      formatter={(value: any) => [`Rp ${Number(value).toLocaleString('id-ID')}`, 'Pendapatan Sah']}
-                    />
-                    <Line 
-                      type="monotone" 
-                      dataKey="value" 
-                      stroke="#FF6B00" 
-                      strokeWidth={3} 
-                      dot={{ fill: '#FF6B00', strokeWidth: 2, r: 4, stroke: '#0B0F19' }}
-                      activeDot={{ r: 6, strokeWidth: 0, className: 'drop-shadow-[0_0_10px_#FF6B00]' }}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-          </div>
-
-          {/* Template Ranking */}
-          <div className="glass-panel p-6 md:p-8 neon-border border-primary/20">
-            <h3 className="text-xl font-bold tracking-tight mb-6 text-foreground flex items-center gap-3">
-              <BarChart3 className="w-6 h-6 text-primary neon-text-glow" /> Peringkat Popularitas Template
-            </h3>
-            <div className="space-y-3">
-              {templateRanking.map((item, i) => (
-                <div key={item.name} className="flex items-center justify-between p-4 bg-white/5 rounded-2xl border border-white/5 hover:border-primary/30 transition-all group">
-                  <div className="flex items-center gap-4">
-                    <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center font-extrabold text-xs text-primary">
-                      {i + 1}
-                    </div>
-                    <div>
-                      <h4 className="font-bold text-sm text-foreground group-hover:text-primary transition-colors">{item.name}</h4>
-                      <p className="text-[10px] font-extrabold uppercase tracking-widest text-muted">Template Frame</p>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-base font-extrabold text-foreground">{item.usage} <span className="text-xs font-bold text-muted ml-1">kali dipakai</span></p>
-                  </div>
-                </div>
-              ))}
-              {templateRanking.length === 0 && (
-                <p className="text-xs text-muted text-center py-8">Belum ada sesi pada periode ini.</p>
-              )}
-            </div>
-          </div>
+      {!isTemplateLiveMode() && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-800">
+          <span>{isSimulated ? 'SAFE SIMULATION: menampilkan data contoh, bukan transaksi asli.' : 'Data asli dari backend, hanya baca.'}</span>
+          <select value={dataSourceMode} onChange={e => handleModeChange(e.target.value as DataSourceMode)} aria-label="Sumber data" className={cn(fieldClass, 'py-1.5')}>
+            <option value="SAFE_SIMULATION">Data contoh</option>
+            <option value="AUTHORIZED_READ_ONLY">Backend (hanya baca)</option>
+          </select>
         </div>
       )}
 
-      {/* TAB 2: FINANCIAL INTELLIGENCE */}
-      {activeTab === 'financial' && (
-        <div className="space-y-8 animate-in fade-in duration-300">
-          {/* Financial KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
-            {/* 1. Verified Paid Revenue */}
-            <div className="bg-[#1E293B] border border-white/5 p-5 rounded-3xl relative overflow-hidden shadow-xl hover:border-emerald-500/30 transition-all">
-              <div className="flex justify-between items-start">
-                <div className="p-2.5 bg-emerald-500/10 rounded-2xl text-emerald-400">
-                  <DollarSign className="w-5 h-5" />
-                </div>
-                <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  Verified Paid
-                </span>
-              </div>
-              <div className="mt-3">
-                <h3 className="text-muted text-[10px] font-black uppercase tracking-widest">Paid Revenue</h3>
-                <p className="text-xl md:text-2xl font-black mt-1 text-emerald-400">
-                  Rp {financialSummary.paidRevenue.toLocaleString('id-ID')}
-                </p>
-                <p className="text-[10px] text-muted font-bold mt-1">
-                  {financialSummary.successfulPayments} transaksi terverifikasi
-                </p>
-              </div>
-            </div>
+      {txError && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-700">
+          <span>{txError}</span>
+          <button onClick={() => loadTransactions()} className="font-semibold hover:underline shrink-0 cursor-pointer">Coba lagi</button>
+        </div>
+      )}
 
-            {/* 2. Gross Session Value */}
-            <div className="bg-[#1E293B] border border-white/5 p-5 rounded-3xl relative overflow-hidden shadow-xl hover:border-primary/30 transition-all">
-              <div className="flex justify-between items-start">
-                <div className="p-2.5 bg-white/5 rounded-2xl text-primary">
-                  <TrendingUp className="w-5 h-5" />
-                </div>
-                <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-white/5 text-muted border border-white/10">
-                  Gross Value
-                </span>
-              </div>
-              <div className="mt-3">
-                <h3 className="text-muted text-[10px] font-black uppercase tracking-widest">Gross Session Value</h3>
-                <p className="text-xl md:text-2xl font-black mt-1 text-foreground">
-                  Rp {financialSummary.grossTransactionAmount.toLocaleString('id-ID')}
-                </p>
-                <p className="text-[10px] text-muted font-bold mt-1">
-                  Total {financialSummary.totalTransactions} rekaman sesi
-                </p>
-              </div>
-            </div>
-
-            {/* 3. Explicit Pending Volume */}
-            <div className="bg-[#1E293B] border border-white/5 p-5 rounded-3xl relative overflow-hidden shadow-xl hover:border-amber-500/30 transition-all">
-              <div className="flex justify-between items-start">
-                <div className="p-2.5 bg-amber-500/10 rounded-2xl text-amber-400">
-                  <Clock className="w-5 h-5" />
-                </div>
-                <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                  Pending
-                </span>
-              </div>
-              <div className="mt-3">
-                <h3 className="text-muted text-[10px] font-black uppercase tracking-widest">Pending Volume</h3>
-                <p className="text-xl md:text-2xl font-black mt-1 text-amber-400">
-                  Rp {financialSummary.pendingVolume.toLocaleString('id-ID')}
-                </p>
-                <p className="text-[10px] text-muted font-bold mt-1">
-                  {financialSummary.pendingPayments} menunggu bukti bayar
-                </p>
-              </div>
-            </div>
-
-            {/* 4. Failed / Expired Volume */}
-            <div className="bg-[#1E293B] border border-white/5 p-5 rounded-3xl relative overflow-hidden shadow-xl hover:border-red-500/30 transition-all">
-              <div className="flex justify-between items-start">
-                <div className="p-2.5 bg-red-500/10 rounded-2xl text-red-400">
-                  <XCircle className="w-5 h-5" />
-                </div>
-                <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-red-500/10 text-red-400 border border-red-500/20">
-                  Unsettled
-                </span>
-              </div>
-              <div className="mt-3">
-                <h3 className="text-muted text-[10px] font-black uppercase tracking-widest">Failed / Expired</h3>
-                <p className="text-xl md:text-2xl font-black mt-1 text-red-400">
-                  Rp {financialSummary.failedVolume.toLocaleString('id-ID')}
-                </p>
-                <p className="text-[10px] text-muted font-bold mt-1">
-                  {financialSummary.failedPayments + financialSummary.expiredPayments} transaksi gagal/kedaluwarsa
-                </p>
-              </div>
-            </div>
-
-            {/* 5. Unverified Volume */}
-            <div className="bg-[#1E293B] border border-white/5 p-5 rounded-3xl relative overflow-hidden shadow-xl hover:border-slate-500/30 transition-all">
-              <div className="flex justify-between items-start">
-                <div className="p-2.5 bg-slate-500/10 rounded-2xl text-slate-400">
-                  <AlertCircle className="w-5 h-5" />
-                </div>
-                <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-slate-500/10 text-slate-400 border border-slate-500/20">
-                  Unverified
-                </span>
-              </div>
-              <div className="mt-3">
-                <h3 className="text-muted text-[10px] font-black uppercase tracking-widest">Unverified Volume</h3>
-                <p className="text-xl md:text-2xl font-black mt-1 text-slate-300">
-                  Rp {financialSummary.unverifiedVolume.toLocaleString('id-ID')}
-                </p>
-                <p className="text-[10px] text-muted font-bold mt-1">
-                  {financialSummary.unverifiedPayments} sesi tanpa status pembayaran
-                </p>
-              </div>
-            </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex rounded-xl bg-well p-1" role="tablist">
+          {([['overview', 'Operasional'], ['financial', 'Keuangan']] as const).map(([id, label]) => (
+            <button key={id} role="tab" aria-selected={activeTab === id} onClick={() => setActiveTab(id)} className={cn('px-5 py-2 rounded-lg text-sm font-bold cursor-pointer transition-colors', activeTab === id ? 'bg-primary text-primary-foreground' : 'text-muted hover:text-foreground')}>{label}</button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select value={kioskFilter} onChange={e => setKioskFilter(e.target.value)} aria-label="Kiosk" className={cn(fieldClass, 'cursor-pointer')}>
+            <option value="all" className="bg-background">Semua kiosk</option>
+            {kiosks.map(k => <option key={k.id} value={k.id} className="bg-background">{k.name}</option>)}
+          </select>
+          <div className="flex rounded-xl bg-well p-1" role="group" aria-label="Periode">
+            {PERIODS.map(([id, label]) => (
+              <button key={id} aria-pressed={periodFilter === id} onClick={() => setPeriodFilter(id)} className={cn('px-3.5 py-2 rounded-lg text-sm cursor-pointer transition-colors whitespace-nowrap', periodFilter === id ? 'bg-baby/60 text-foreground font-semibold' : 'text-muted hover:text-foreground')}>{label}</button>
+            ))}
           </div>
+        </div>
+      </div>
 
-          {/* Settlement & Refund Notes */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="p-4 rounded-2xl bg-black/20 border border-white/5 flex items-center justify-between text-xs">
-              <div>
-                <span className="text-[9px] font-black uppercase tracking-widest text-muted block">Gateway Settlement Status</span>
-                <span className="font-bold text-foreground">N/A (Belum Didukung Sinkronisasi Mutasi Bank Otomatis)</span>
+      {activeTab === 'overview' && (
+        <div className="space-y-6">
+          <dl className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            {[
+              { label: 'Sesi foto', value: summary.total.toLocaleString('id-ID'), delta: <Delta now={summary.total} before={previous && previous.total} label={comparedTo} /> },
+              { label: 'Pendapatan lunas', value: rupiah(summary.revenue), delta: <Delta now={summary.revenue} before={previous && previous.revenue} label={comparedTo} /> },
+              { label: 'Sesi sampai selesai', value: summary.total ? `${percent(summary.completed, summary.total)}%` : '–', delta: <Delta now={percent(summary.completed, summary.total)} before={previous?.total ? percent(previous.completed, previous.total) : previous && 0} unit={previous?.total ? 'poin' : '%'} label={comparedTo} /> },
+              { label: 'Rata-rata per sesi lunas', value: rupiah(average(summary)), delta: <Delta now={average(summary)} before={previous && average(previous)} label={comparedTo} /> },
+            ].map(item => (
+              <div key={item.label} className={cn(cardClass, 'p-5')}>
+                <dt className="text-sm text-muted">{item.label}</dt>
+                <dd className="text-2xl font-semibold text-foreground mt-1.5">{item.value}</dd>
+                <dd className="text-sm mt-1.5">{item.delta}</dd>
               </div>
-              <span className="px-2 py-0.5 rounded bg-white/5 text-muted text-[10px] font-bold">UNSUPPORTED</span>
-            </div>
-            <div className="p-4 rounded-2xl bg-black/20 border border-white/5 flex items-center justify-between text-xs">
-              <div>
-                <span className="text-[9px] font-black uppercase tracking-widest text-muted block">Refund & Chargeback Volume</span>
-                <span className="font-bold text-foreground">N/A (Belum Didukung)</span>
-              </div>
-              <span className="px-2 py-0.5 rounded bg-white/5 text-muted text-[10px] font-bold">UNSUPPORTED</span>
-            </div>
-          </div>
+            ))}
+          </dl>
 
-          {/* Kiosk & Partner Revenue Monitoring */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Kiosk Revenue Breakdown */}
-            <div className="bg-[#1E293B] border border-white/5 rounded-3xl p-6 shadow-xl space-y-4">
-              <h3 className="text-base font-black uppercase tracking-tight text-foreground flex items-center gap-2 border-b border-white/5 pb-3">
-                <Store className="w-4 h-4 text-primary" /> Pendapatan Per Kiosk
-              </h3>
-              <div className="space-y-3">
-                {Object.values(financialSummary.revenuePerKiosk).map((k) => (
-                  <div key={k.kiosk_id} className="p-3.5 bg-black/20 rounded-2xl border border-white/5 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-xs text-foreground truncate max-w-[180px]">{k.kiosk_name}</span>
-                      <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                        {k.success_rate}% Success
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-muted text-[10px] font-bold">Paid Revenue:</span>
-                      <span className="font-extrabold text-foreground">Rp {k.paid_revenue.toLocaleString('id-ID')}</span>
-                    </div>
-                    <div className="w-full bg-white/5 rounded-full h-1.5 overflow-hidden">
-                      <div 
-                        className="bg-primary h-full rounded-full transition-all duration-500" 
-                        style={{ width: `${Math.min(100, k.success_rate)}%` }}
-                      />
-                    </div>
+          {summary.total === 0 ? (
+            <div className="rounded-2xl border border-dashed border-line py-16 px-6 text-center">
+              <p className="font-semibold text-foreground">Belum ada sesi pada periode ini</p>
+              <p className="text-sm text-muted mt-1">Pilih periode atau kiosk lain.</p>
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 xl:grid-cols-5 gap-6">
+                <Panel title="Tren pendapatan" note={periodFilter === 'today' ? 'Pembayaran lunas per jam' : 'Pembayaran lunas per hari'} className="xl:col-span-3">
+                  <div className="h-64">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart data={revenueTrend} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                        <defs><linearGradient id="isi-pendapatan" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="var(--chart-1)" stopOpacity={0.28} /><stop offset="1" stopColor="var(--chart-1)" stopOpacity={0} /></linearGradient></defs>
+                        <CartesianGrid stroke="var(--color-line)" vertical={false} />
+                        <XAxis dataKey="name" {...axisProps} minTickGap={28} />
+                        <YAxis {...axisProps} width={52} tickFormatter={shortRupiah} />
+                        <Tooltip cursor={{ stroke: 'var(--color-sky)' }} content={<ChartTip format={(row: any) => `${rupiah(row.revenue)}, ${row.sessions} sesi`} />} />
+                        <Area type="linear" dataKey="revenue" stroke="var(--chart-1)" strokeWidth={2} fill="url(#isi-pendapatan)" activeDot={{ r: 5, stroke: 'var(--color-card)', strokeWidth: 2 }} isAnimationActive={false} />
+                      </AreaChart>
+                    </ResponsiveContainer>
                   </div>
+                </Panel>
+                <Panel title="Perjalanan sesi" note="Di tahap mana pelanggan berhenti" className="xl:col-span-2">
+                  <ol className="space-y-5">
+                    {funnel.map(step => (
+                      <li key={step.label}>
+                        <div className="flex justify-between gap-3 text-sm">
+                          <span className="text-foreground">{step.label}</span>
+                          <span className="text-muted tabular-nums"><b className="text-foreground">{step.value}</b> ({percent(step.value, summary.total)}%)</span>
+                        </div>
+                        <div className="h-2.5 mt-2 rounded-full bg-baby/60 overflow-hidden"><div className="h-full rounded-full bg-primary" style={{ width: `${percent(step.value, summary.total)}%` }} /></div>
+                      </li>
+                    ))}
+                  </ol>
+                </Panel>
+              </div>
+
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+                <Panel title="Jam ramai" note={`Paling ramai pukul ${busiest.name} dengan ${busiest.sessions} sesi`}>
+                  <div className="h-56">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={summary.byHour} barCategoryGap={2} margin={{ top: 8, right: 0, left: 0, bottom: 0 }}>
+                        <CartesianGrid stroke="var(--color-line)" vertical={false} />
+                        <XAxis dataKey="name" {...axisProps} interval={2} />
+                        <YAxis {...axisProps} width={28} allowDecimals={false} />
+                        <Tooltip cursor={{ fill: 'var(--color-well)' }} content={<ChartTip format={(row: any) => `${row.sessions} sesi`} />} />
+                        <Bar dataKey="sessions" fill="var(--chart-1)" radius={[4, 4, 0, 0]} maxBarSize={22} isAnimationActive={false} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </Panel>
+                <Panel title="Frame paling disukai">
+                  <ul className="space-y-4">
+                    {summary.byTemplate.slice(0, 5).map(item => (
+                      <li key={item.name}>
+                        <div className="flex justify-between gap-3 text-sm">
+                          <span className="text-foreground truncate">{item.name}</span>
+                          <span className="text-muted whitespace-nowrap tabular-nums"><b className="text-foreground">{item.sessions}</b> sesi, {rupiah(item.revenue)}</span>
+                        </div>
+                        <div className="h-2 mt-1.5 rounded-full bg-baby/60 overflow-hidden"><div className="h-full rounded-full bg-primary" style={{ width: `${percent(item.sessions, summary.byTemplate[0].sessions)}%` }} /></div>
+                      </li>
+                    ))}
+                  </ul>
+                </Panel>
+              </div>
+            </>
+          )}
+
+          <DeviceInsights period={periodFilter} kioskId={kioskFilter === 'all' ? '' : kioskFilter} />
+
+          {summary.byKiosk.length > 0 && (
+            <Panel title="Perbandingan kiosk">
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm text-left">
+                  <thead className="text-muted border-b border-line">
+                    <tr>{['Kiosk', 'Sesi', 'Selesai', 'Pendapatan lunas'].map((h, i) => <th key={h} className={cn('pb-3 font-medium', i > 0 && 'text-right')}>{h}</th>)}</tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {summary.byKiosk.map(row => (
+                      <tr key={row.id} className="tabular-nums">
+                        <td className="py-3 font-semibold text-foreground">{row.name}</td>
+                        <td className="py-3 text-right text-foreground">{row.sessions}</td>
+                        <td className="py-3 text-right text-foreground">{percent(row.completed, row.sessions)}%</td>
+                        <td className="py-3 text-right font-semibold text-foreground">{rupiah(row.revenue)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Panel>
+          )}
+        </div>
+      )}
+
+      {/* Financial Intelligence */}
+      {activeTab === 'financial' && (
+        <div className="space-y-6">
+          <dl className="grid grid-cols-2 xl:grid-cols-4 gap-4">
+            {[
+              { name: 'Paid Revenue', label: 'Pendapatan lunas', value: financialSummary.paidRevenue, note: `${financialSummary.successfulPayments} transaksi`, tone: 'text-emerald-700' },
+              { name: 'Pending Volume', label: 'Menunggu pembayaran', value: financialSummary.pendingVolume, note: `${financialSummary.pendingPayments} transaksi`, tone: 'text-amber-800' },
+              { name: 'Failed / Expired', label: 'Ditolak atau kedaluwarsa', value: financialSummary.failedVolume, note: `${financialSummary.failedPayments + financialSummary.expiredPayments} transaksi`, tone: 'text-red-700' },
+              { name: 'Gross Sales', label: 'Nilai semua transaksi', value: financialSummary.grossTransactionAmount, note: `${financialSummary.totalTransactions} transaksi${financialSummary.unverifiedPayments ? `, ${financialSummary.unverifiedPayments} belum diketahui` : ''}`, tone: 'text-foreground' },
+            ].map(item => (
+              <div key={item.name} title={item.name} className={cn(cardClass, 'p-5')}>
+                <dt className="text-sm text-muted">{item.label}</dt>
+                <dd className={cn('text-2xl font-semibold mt-1.5', item.tone)}>{rupiah(item.value)}</dd>
+                <dd className="text-sm text-muted mt-1.5">{item.note}</dd>
+              </div>
+            ))}
+          </dl>
+
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+            <Panel title="Pendapatan Per Kiosk">
+              <ul className="space-y-4">
+                {Object.values(financialSummary.revenuePerKiosk).sort((a, b) => b.paid_revenue - a.paid_revenue).map((k, _, all) => (
+                  <li key={k.kiosk_id}>
+                    <div className="flex justify-between gap-3 text-sm">
+                      <span className="text-foreground truncate">{k.kiosk_name}</span>
+                      <span className="text-muted whitespace-nowrap"><b className="text-foreground">{rupiah(k.paid_revenue)}</b>, {k.success_rate}% lunas</span>
+                    </div>
+                    <div className="h-2 mt-1.5 rounded-full bg-baby/60 overflow-hidden"><div className="h-full rounded-full bg-primary" style={{ width: `${percent(k.paid_revenue, all[0].paid_revenue)}%` }} /></div>
+                  </li>
                 ))}
-                {Object.keys(financialSummary.revenuePerKiosk).length === 0 && (
-                  <p className="text-xs text-muted text-center py-4">Belum ada data kiosk.</p>
+              </ul>
+              {financialSummary.totalTransactions === 0 && <p className="text-sm text-muted">Belum ada transaksi.</p>}
+            </Panel>
+            <Panel title="Pendapatan Per Mitra">
+              {isSuperAdmin ? (
+                <ul className="divide-y divide-line">
+                  {Object.values(financialSummary.revenuePerPartner).sort((a, b) => b.paid_revenue - a.paid_revenue).map(p => (
+                    <li key={p.partner_id} className="flex justify-between gap-3 py-3 first:pt-0 text-sm">
+                      <span className="text-foreground">{p.partner_name} <span className="text-muted">({p.total_transactions} transaksi)</span></span>
+                      <b className="text-foreground whitespace-nowrap">{rupiah(p.paid_revenue)}</b>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="text-sm text-muted">Ringkasan semua mitra hanya bisa dilihat Super Admin.</p>}
+            </Panel>
+          </div>
+
+          {/* Riwayat Transaksi Finansial */}
+          <section className={cn(cardClass, 'p-6 space-y-4')}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className="font-bold text-foreground">Riwayat transaksi <span className="text-muted font-normal">({filteredTransactions.length})</span></h3>
+              <div className="flex flex-wrap gap-2">
+                <div className="relative">
+                  <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
+                  <input value={txSearch} onChange={e => setTxSearch(e.target.value)} placeholder="Cari transaksi, sesi, kiosk" aria-label="Cari transaksi" className={cn(fieldClass, 'pl-10 w-64')} />
+                </div>
+                <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} aria-label="Status pembayaran" className={fieldClass}>
+                  {[['all', 'Semua status'], ['paid', 'Lunas'], ['pending', 'Menunggu'], ['failed', 'Ditolak'], ['expired', 'Kedaluwarsa'], ['unknown', 'Belum diketahui']].map(([value, label]) => <option key={value} value={value} className="bg-background">{label}</option>)}
+                </select>
+                {methods.length > 1 && (
+                  <select value={methodFilter} onChange={e => setMethodFilter(e.target.value)} aria-label="Metode bayar" className={fieldClass}>
+                    <option value="all" className="bg-background">Semua metode</option>
+                    {methods.map(method => <option key={method} value={method} className="bg-background">{method.toUpperCase()}</option>)}
+                  </select>
                 )}
               </div>
             </div>
-
-            {/* Partner Revenue Breakdown (Super Admin view) */}
-            <div className="bg-[#1E293B] border border-white/5 rounded-3xl p-6 shadow-xl space-y-4">
-              <h3 className="text-base font-black uppercase tracking-tight text-foreground flex items-center gap-2 border-b border-white/5 pb-3">
-                <Users className="w-4 h-4 text-primary" /> Pendapatan Per Mitra
-              </h3>
-              {isSuperAdmin ? (
-                <div className="space-y-3">
-                  {Object.values(financialSummary.revenuePerPartner).map((p) => (
-                    <div key={p.partner_id} className="p-3.5 bg-black/20 rounded-2xl border border-white/5 flex items-center justify-between">
-                      <div>
-                        <div className="font-bold text-xs text-foreground">{p.partner_name}</div>
-                        <div className="text-[10px] text-muted font-bold">{p.total_transactions} Total Transaksi</div>
-                      </div>
-                      <div className="text-right">
-                        <div className="font-extrabold text-xs text-emerald-400">Rp {p.paid_revenue.toLocaleString('id-ID')}</div>
-                        <div className="text-[9px] text-muted font-mono uppercase">Gross: Rp {p.gross_sales.toLocaleString('id-ID')}</div>
-                      </div>
-                    </div>
-                  ))}
-                  {Object.keys(financialSummary.revenuePerPartner).length === 0 && (
-                    <p className="text-xs text-muted text-center py-4">Belum ada data mitra.</p>
-                  )}
-                </div>
-              ) : (
-                <div className="p-6 bg-black/20 rounded-2xl text-center text-xs text-muted font-bold">
-                  Data agregat seluruh mitra hanya dapat diakses oleh Super Admin. Anda sedang melihat transaksi bilik mitra Anda sendiri.
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Riwayat Transaksi Finansial Table Section */}
-          <div className="bg-[#1E293B] border border-white/5 rounded-3xl p-6 shadow-xl space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/5">
-              <div>
-                <h3 className="text-base font-black uppercase tracking-tight text-foreground flex items-center gap-2">
-                  <Receipt className="w-4 h-4 text-primary" /> Catatan Sesi & Status Pembayaran
-                </h3>
-                <p className="text-xs text-muted font-bold mt-0.5">
-                  Menampilkan {filteredTransactions.length} rekaman catatan sesi & status pembayaran terisolasi
-                </p>
-              </div>
-              <div className="flex items-center gap-3">
-                <button
-                  onClick={() => loadTransactions()}
-                  className="px-3.5 py-2 glass-panel rounded-xl hover:bg-white/5 text-xs font-bold text-foreground flex items-center gap-1.5 cursor-pointer"
-                  title="Refresh Transaksi"
-                >
-                  <RefreshCw className="w-3.5 h-3.5 text-primary" /> Refresh
-                </button>
-                <button
-                  onClick={handleExportCSV}
-                  className="px-4 py-2 bg-primary text-[#10172A] rounded-xl hover:opacity-90 text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-[0_0_15px_rgba(255,184,0,0.3)] cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" /> Export CSV
-                </button>
-              </div>
-            </div>
-
-            {/* Filter Bar */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-black/20 p-4 rounded-2xl border border-white/5">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-muted absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  placeholder="Cari TRX / Sesi / Kiosk..."
-                  value={txSearch}
-                  onChange={(e) => setTxSearch(e.target.value)}
-                  className="w-full bg-black/30 border border-white/10 rounded-xl pl-9 pr-3 py-2 text-xs text-foreground placeholder-muted font-bold outline-none focus:border-primary/50"
-                />
-              </div>
-
-              <div>
-                <select
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                  className="w-full bg-black/30 border border-white/10 rounded-xl px-3 py-2 text-xs text-foreground font-bold outline-none focus:border-primary/50 cursor-pointer appearance-none"
-                >
-                  <option value="all">Semua Status</option>
-                  <option value="paid">Paid (Sukses)</option>
-                  <option value="pending">Pending</option>
-                  <option value="failed">Failed</option>
-                  <option value="expired">Expired</option>
-                  <option value="unknown">Unverified (Status Belum Tersedia)</option>
-                </select>
-              </div>
-
-              <div>
-                <select
-                  value={methodFilter}
-                  onChange={(e) => setMethodFilter(e.target.value)}
-                  className="w-full bg-black/30 border border-white/10 rounded-xl px-3 py-2 text-xs text-foreground font-bold outline-none focus:border-primary/50 cursor-pointer appearance-none"
-                >
-                  <option value="all">Semua Metode</option>
-                  <option value="qris">QRIS</option>
-                  <option value="duitku">Duitku PG</option>
-                  <option value="gopay">GoPay Merchant</option>
-                  <option value="cash">Tunai / Cash</option>
-                </select>
-              </div>
-
-              <div>
-                <select
-                  value={kioskFilter}
-                  onChange={(e) => setKioskFilter(e.target.value)}
-                  className="w-full bg-black/30 border border-white/10 rounded-xl px-3 py-2 text-xs text-foreground font-bold outline-none focus:border-primary/50 cursor-pointer appearance-none"
-                >
-                  <option value="all">Semua Kiosk</option>
-                  {kiosks.map(k => (
-                    <option key={k.id} value={k.id}>{k.name}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* Table */}
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-white/5 text-[10px] font-black uppercase tracking-wider text-muted">
-                    <th className="py-3 px-3">Kode TRX</th>
-                    <th className="py-3 px-3">Sesi</th>
-                    <th className="py-3 px-3">Kiosk</th>
-                    <th className="py-3 px-3">Nominal</th>
-                    <th className="py-3 px-3">Metode</th>
-                    <th className="py-3 px-3">Status</th>
-                    <th className="py-3 px-3 text-right">Aksi</th>
-                  </tr>
+              <table className="w-full text-sm text-left">
+                <thead className="text-muted border-b border-line">
+                  <tr>{['Transaksi', 'Waktu', 'Kiosk', 'Metode', 'Nominal', 'Status'].map(h => <th key={h} className="py-3 pr-4 font-medium">{h}</th>)}</tr>
                 </thead>
-                <tbody className="divide-y divide-white/5">
-                  {paginatedTransactions.map((tx) => (
-                    <tr key={tx.id} className="hover:bg-white/5 transition-colors">
-                      <td className="py-3 px-3">
-                        <div className="font-mono font-bold text-foreground">{tx.transaction_code}</div>
-                        {tx.is_simulated_reference && (
-                          <span className="text-[8px] font-black uppercase tracking-wider text-amber-400 block mt-0.5">
-                            Referensi Simulasi
-                          </span>
-                        )}
+                <tbody className="divide-y divide-line">
+                  {paginatedTransactions.map(tx => (
+                    <tr key={tx.id} onClick={() => setSelectedTx(tx)} className="hover:bg-baby/50 cursor-pointer">
+                      <td className="py-3 pr-4">
+                        <button onClick={e => { e.stopPropagation(); setSelectedTx(tx); }} className="font-mono font-semibold text-foreground hover:text-primary cursor-pointer">{tx.transaction_code}</button>
+                        {tx.is_simulated_reference && <span className="text-xs text-amber-800 block">Referensi Simulasi</span>}
                       </td>
-                      <td className="py-3 px-3 font-mono text-muted">{tx.session_code}</td>
-                      <td className="py-3 px-3">
-                        <div className="font-bold text-foreground truncate max-w-[140px]">{tx.kiosk_name}</div>
-                        <div className="text-[9px] font-mono text-muted">{tx.kiosk_id}</div>
-                      </td>
-                      <td className="py-3 px-3 font-bold text-foreground whitespace-nowrap">
-                        Rp {tx.amount.toLocaleString('id-ID')}
-                      </td>
-                      <td className="py-3 px-3 uppercase text-[10px] font-extrabold text-muted">
-                        {tx.payment_method}
-                      </td>
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        {renderStatusBadge(tx.status)}
-                      </td>
-                      <td className="py-3 px-3 text-right">
-                        <button
-                          onClick={() => setSelectedTx(tx)}
-                          className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-primary hover:text-[#10172A] text-[10px] font-black uppercase tracking-wider transition-all ml-auto cursor-pointer"
-                        >
-                          Detail
-                        </button>
-                      </td>
+                      <td className="py-3 pr-4 text-muted whitespace-nowrap">{new Date(tx.created_at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}</td>
+                      <td className="py-3 pr-4 text-foreground">{tx.kiosk_name}</td>
+                      <td className="py-3 pr-4 text-muted">{tx.payment_method}</td>
+                      <td className="py-3 pr-4 font-semibold text-foreground whitespace-nowrap tabular-nums">{rupiah(tx.amount)}</td>
+                      <td className="py-3 pr-4">{renderStatusBadge(tx.status)}</td>
                     </tr>
                   ))}
-                  {paginatedTransactions.length === 0 && (
-                    <tr>
-                      <td colSpan={7} className="py-8 text-center text-muted text-xs font-bold">
-                        Tidak ada transaksi yang cocok dengan kriteria filter.
-                      </td>
-                    </tr>
-                  )}
                 </tbody>
               </table>
+              {paginatedTransactions.length === 0 && <p className="py-10 text-center text-sm text-muted">{loadingTx ? 'Memuat transaksi…' : 'Tidak ada transaksi yang cocok.'}</p>}
             </div>
-
-            {/* Pagination */}
-            {totalPages > 1 && (
-              <div className="flex items-center justify-between pt-3 border-t border-white/5">
-                <span className="text-xs text-muted font-bold">
-                  Halaman {currentPage} dari {totalPages}
-                </span>
+            {filteredTransactions.length > 10 && (
+              <div className="flex items-center justify-between text-sm text-muted">
+                <label className="flex items-center gap-2">Tampilkan
+                  <select value={pageSize} onChange={e => setPageSize(Number(e.target.value))} className={cn(fieldClass, 'py-1.5')}>{[10, 25, 50].map(n => <option key={n} value={n} className="bg-background">{n}</option>)}</select>
+                </label>
                 <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setCurrentPage(p => Math.max(p - 1, 1))}
-                    disabled={currentPage === 1}
-                    className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed text-foreground"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={() => setCurrentPage(p => Math.min(p + 1, totalPages))}
-                    disabled={currentPage === totalPages}
-                    className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed text-foreground"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
+                  <button onClick={() => setCurrentPage(p => p - 1)} disabled={currentPage === 1} aria-label="Halaman sebelumnya" className="p-2 rounded-lg hover:bg-baby/50 disabled:opacity-30 cursor-pointer"><ChevronLeft className="w-4 h-4" /></button>
+                  <span className="tabular-nums">{currentPage} / {totalPages}</span>
+                  <button onClick={() => setCurrentPage(p => p + 1)} disabled={currentPage === totalPages} aria-label="Halaman berikutnya" className="p-2 rounded-lg hover:bg-baby/50 disabled:opacity-30 cursor-pointer"><ChevronRight className="w-4 h-4" /></button>
                 </div>
               </div>
             )}
-          </div>
+          </section>
+
+          {/* Gateway Settlement Status & Refund & Chargeback Volume: UNSUPPORTED, N/A (Belum Didukung) */}
+          <p className="text-sm text-muted">Pencairan dana ke bank dan pengembalian uang belum tercatat di sistem, jadi tidak ikut dihitung di sini.</p>
         </div>
       )}
 
-      {/* Transaction Detail Modal */}
-      <AnimatePresence>
-        {selectedTx && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200">
-            <div className="bg-[#1E293B] border border-white/10 p-6 md:p-8 rounded-[2rem] w-full max-w-xl max-h-[90vh] overflow-y-auto shadow-2xl relative space-y-5 animate-in zoom-in-95 duration-200">
-              <button 
-                onClick={() => setSelectedTx(null)}
-                className="absolute top-6 right-6 p-2 bg-white/5 hover:bg-white/10 rounded-full transition-colors text-muted hover:text-white cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-
-              <div>
-                <span className="text-[10px] font-black text-primary border border-primary/20 bg-primary/5 px-2.5 py-0.5 rounded-full uppercase tracking-widest">
-                  Detail Catatan Sesi & Status Pembayaran
-                </span>
-                <h3 className="text-2xl font-black tracking-tighter uppercase mt-2 text-foreground font-mono">
-                  {selectedTx.transaction_code}
-                </h3>
-                {selectedTx.is_simulated_reference && (
-                  <span className="text-[9px] font-black uppercase tracking-wider text-amber-400 block mt-1">
-                    (Referensi Simulasi)
-                  </span>
-                )}
-                <p className="text-xs text-muted font-bold mt-0.5">
-                  Waktu: {new Date(selectedTx.created_at).toLocaleString('id-ID')}
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3.5 bg-black/20 p-4 rounded-2xl border border-white/5 text-xs">
-                <div>
-                  <span className="text-[9px] font-black text-muted uppercase tracking-widest block mb-0.5">Sesi Terkait</span>
-                  <span className="font-mono font-bold text-foreground">{selectedTx.session_code}</span>
-                </div>
-                <div>
-                  <span className="text-[9px] font-black text-muted uppercase tracking-widest block mb-0.5">Nominal Transaksi</span>
-                  <span className="font-bold text-foreground">Rp {selectedTx.amount.toLocaleString('id-ID')}</span>
-                </div>
-                <div>
-                  <span className="text-[9px] font-black text-muted uppercase tracking-widest block mb-0.5">Metode Bayar</span>
-                  <span className="font-extrabold uppercase text-foreground">{selectedTx.payment_method}</span>
-                </div>
-                <div>
-                  <span className="text-[9px] font-black text-muted uppercase tracking-widest block mb-0.5">Status Pembayaran</span>
-                  <div>{renderStatusBadge(selectedTx.status)}</div>
-                </div>
-                <div>
-                  <span className="text-[9px] font-black text-muted uppercase tracking-widest block mb-0.5">Kiosk Asal</span>
-                  <span className="font-bold text-foreground block">{selectedTx.kiosk_name}</span>
-                  <span className="text-[9px] text-muted font-mono">{selectedTx.kiosk_id}</span>
-                </div>
-                <div>
-                  <span className="text-[9px] font-black text-muted uppercase tracking-widest block mb-0.5">Provider Terdeteksi</span>
-                  <span className="font-bold text-foreground">{selectedTx.provider_detected || '-'}</span>
-                </div>
-                {selectedTx.failure_reason_code && (
-                  <div className="col-span-2">
-                    <span className="text-[9px] font-black text-muted uppercase tracking-widest block mb-0.5">Alasan Kegagalan</span>
-                    <span className="font-bold text-red-400 font-mono">{selectedTx.failure_reason_code}</span>
-                  </div>
-                )}
-              </div>
-
-              <div className="p-3 rounded-xl bg-primary/5 border border-primary/20 text-xs flex items-center gap-2.5">
-                <Lock className="w-4 h-4 text-primary flex-shrink-0" />
-                <p className="text-[11px] text-muted">
-                  <strong className="text-foreground">Proteksi Mutasi Aktif:</strong> Aksi mutasi status (refund, override, capture) dikunci untuk menjamin integritas transaksi pelanggan.
-                </p>
-              </div>
-            </div>
+      {selectedTx && (
+        <div className="fixed inset-0 !m-0 z-50 flex items-center justify-center p-4 bg-navy/65 backdrop-blur-sm" onClick={() => setSelectedTx(null)}>
+          <div role="dialog" aria-modal="true" aria-label={`Detail transaksi ${selectedTx.transaction_code}`} onClick={e => e.stopPropagation()} className="relative w-full max-w-lg rounded-2xl border border-line bg-card p-6 shadow-soft">
+            <button onClick={() => setSelectedTx(null)} autoFocus aria-label="Tutup" className="absolute top-5 right-5 p-2 rounded-lg text-muted hover:bg-baby/50 hover:text-foreground cursor-pointer"><X className="w-5 h-5" /></button>
+            <h2 className="pr-12 font-mono text-xl font-bold text-foreground break-all">{selectedTx.transaction_code}</h2>
+            {selectedTx.is_simulated_reference && <p className="text-sm text-amber-800">Referensi Simulasi</p>}
+            <dl className="mt-4 divide-y divide-line text-sm">
+              {([
+                ['Status', renderStatusBadge(selectedTx.status)],
+                ['Nominal', rupiah(selectedTx.amount)],
+                ['Metode', selectedTx.payment_method.toUpperCase()],
+                ['Aplikasi bayar', selectedTx.provider_detected || '–'],
+                ['Waktu', new Date(selectedTx.created_at).toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' })],
+                ['Sesi', selectedTx.session_code],
+                ['Kiosk', selectedTx.kiosk_name],
+                ...(selectedTx.failure_reason_code ? [['Alasan gagal', selectedTx.failure_reason_code]] : []),
+              ] as [string, React.ReactNode][]).map(([label, value]) => (
+                <div key={label} className="flex justify-between gap-6 py-2.5"><dt className="text-muted">{label}</dt><dd className="font-medium text-foreground text-right break-all">{value}</dd></div>
+              ))}
+            </dl>
           </div>
-        )}
-      </AnimatePresence>
+        </div>
+      )}
     </div>
   );
 };
